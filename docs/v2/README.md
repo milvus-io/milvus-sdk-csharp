@@ -104,6 +104,12 @@ using var client = new MilvusClientV2(new ConnectConfig { Uri = "localhost:19530
 The examples honor the `MILVUS_URI` and `MILVUS_TOKEN` environment variables
 (default `localhost:19530` / none).
 
+By default a single gRPC call can send and receive messages of up to ~2 GB, mirroring the Java and C++ SDKs. If
+your deployment needs a smaller cap (for example to fail fast on oversized responses and bound client memory),
+supply a custom `ChannelOptions` in the `ConnectConfig` with `MaxSendMessageSize` / `MaxReceiveMessageSize` set to
+the desired limit. Note that a supplied `ChannelOptions` is used as-is, so it also replaces the default keepalive
+pings and logger factory — re-add those settings if you need them.
+
 ## Documentation layout
 
 | Path | Contents |
