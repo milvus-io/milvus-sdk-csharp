@@ -43,7 +43,8 @@ public sealed class MilvusV2Fixture : IAsyncLifetime
     /// <summary>
     /// Creates a new <see cref="MilvusClientV2" /> connected to the test container.
     /// </summary>
-    public MilvusClientV2 CreateClient()
-        => _container?.CreateClient()
+    /// <param name="enableZstd">When true, the client enables zstd gRPC message compression.</param>
+    public MilvusClientV2 CreateClient(bool enableZstd = false)
+        => _container?.CreateClient(enableZstd)
             ?? throw new InvalidOperationException("The Milvus test container has not been started yet.");
 }

@@ -68,8 +68,8 @@ internal sealed class MilvusTestContainer : IAsyncDisposable
         return new MilvusTestContainer(scriptPath, containerId, grpcPort);
     }
 
-    public MilvusClientV2 CreateClient()
-        => new(new ConnectConfig { Uri = $"{Host}:{GrpcPort}" });
+    public MilvusClientV2 CreateClient(bool enableZstd = false)
+        => new(new ConnectConfig { Uri = $"{Host}:{GrpcPort}", EnableZstdCompression = enableZstd });
 
     public async ValueTask DisposeAsync()
     {

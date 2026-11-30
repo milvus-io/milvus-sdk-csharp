@@ -26,6 +26,11 @@ public abstract class SystemTestBase : IAsyncLifetime
     /// </summary>
     protected MilvusClientV2 Client { get; private set; } = null!;
 
+    /// <summary>
+    /// Creates a zstd-compression-enabled client bound to the shared real Milvus container.
+    /// </summary>
+    protected MilvusClientV2 CreateZstdClient() => _fixture.CreateClient(enableZstd: true);
+
     public ValueTask InitializeAsync()
     {
         Client = _fixture.CreateClient();

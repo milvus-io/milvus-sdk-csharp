@@ -6,6 +6,8 @@
     <!-- Global-cluster topology discovery resolves ha-manager seeds via _grpc._tcp SRV records
          (DnsClient.NET: the .NET standard library has no SRV query support). -->
     <PackageVersion Include="DnsClient" Version="1.8.0" />
+    <!-- zstd gRPC message compression (ZstdCodec): a pure-C# port, so it is NativeAOT/trimming-safe. -->
+    <PackageVersion Include="ZstdSharp.Port" Version="0.9.1" />
     <!-- Test -->
     <PackageVersion Include="Grpc.AspNetCore" Version="2.83.0" />
     <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="8.0.30" />

@@ -25,6 +25,7 @@ public class ConnectConfigRetryConfigTests
         Assert.Null(config.KeepAliveWithoutCalls);
         Assert.Null(config.LoggerFactory);
         Assert.Null(config.ChannelOptions);
+        Assert.False(config.EnableZstdCompression);
         Assert.Null(config.Retry);
     }
 
@@ -45,6 +46,7 @@ public class ConnectConfigRetryConfigTests
             KeepAliveWithoutCalls = false,
             LoggerFactory = NullLoggerFactory.Instance,
             ChannelOptions = new GrpcChannelOptions(),
+            EnableZstdCompression = true,
             Retry = retry
         };
 
@@ -59,6 +61,7 @@ public class ConnectConfigRetryConfigTests
         Assert.False(config.KeepAliveWithoutCalls);
         Assert.Same(NullLoggerFactory.Instance, config.LoggerFactory);
         Assert.NotNull(config.ChannelOptions);
+        Assert.True(config.EnableZstdCompression);
         Assert.Same(retry, config.Retry);
     }
 

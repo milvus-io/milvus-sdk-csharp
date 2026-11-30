@@ -122,6 +122,10 @@ public sealed partial class MilvusClientV2 : IDisposable
             metadata.Add("dbname", config.Database!);
         }
 
+        // Request compression is selected per call via the grpc-internal-encoding-request header (the client
+        // converts it into the grpc-encoding request header), so a single header here enables zstd on every RPC.
+        AddZstdRequestEncodingHeader(metadata);
+
         if (metadata.Count > 0)
         {
             _callOptions = _callOptions.WithHeaders(metadata);
@@ -645,6 +649,14 @@ public sealed partial class MilvusClientV2 : IDisposable
         options.MaxReceiveMessageSize = int.MaxValue;
         options.MaxSendMessageSize = int.MaxValue;
 
+        if (config.EnableZstdCompression)
+        {
+            // Register the zstd provider (plus the gRPC default gzip/deflate providers, which the channel would
+            // otherwise lose when the list is set explicitly) so zstd requests are compressible and zstd
+            // responses decompressible.
+            options.CompressionProviders = ZstdCompressionProvider.AddZstd(options.CompressionProviders);
+        }
+
 #if NET5_0_OR_GREATER
         // Keepalive pings keep the channel healthy across idle gaps and through load-balancer idle timeouts,
         // mirroring the Java SDK's keepAliveTimeMs/keepAliveTimeoutMs/keepAliveWithoutCalls.
@@ -672,8 +684,54 @@ public sealed partial class MilvusClientV2 : IDisposable
             uri = $"http://{uri}";
         }
 
-        return GrpcChannel.ForAddress(uri, config.ChannelOptions ?? CreateDefaultChannelOptions(config));
+        GrpcChannelOptions options = config.ChannelOptions ?? CreateDefaultChannelOptions(config);
+
+        // A user-supplied ChannelOptions skips the provider registration in CreateDefaultChannelOptions, so ensure
+        // the zstd provider is present here too (the default options path is a no-op because zstd is already there).
+        // The caller's options object is left untouched ("used as-is" per ConnectConfig.ChannelOptions): a clone
+        // carries the provider, so reusing the same options object elsewhere cannot silently inherit zstd.
+        if (config.EnableZstdCompression)
+        {
+            options = config.ChannelOptions is null ? options : CloneChannelOptions(options);
+            options.CompressionProviders = ZstdCompressionProvider.AddZstd(options.CompressionProviders);
+        }
+
+        return GrpcChannel.ForAddress(uri, options);
     }
+
+    // GrpcChannelOptions has no copy constructor, so a member-by-member clone is used when the zstd provider must
+    // be registered on a caller-supplied options object. Keep this in sync with GrpcChannelOptions' public surface
+    // when the Grpc.Net.Client version is upgraded (a property-drift unit test guards this). Some members are
+    // compile-time guarded in Grpc.Net.Client (SUPPORT_LOAD_BALANCING and NET5_0_OR_GREATER), so their clone lines
+    // are guarded the same way.
+    internal static GrpcChannelOptions CloneChannelOptions(GrpcChannelOptions options)
+        => new()
+        {
+            Credentials = options.Credentials,
+            MaxSendMessageSize = options.MaxSendMessageSize,
+            MaxReceiveMessageSize = options.MaxReceiveMessageSize,
+            MaxRetryAttempts = options.MaxRetryAttempts,
+            MaxRetryBufferSize = options.MaxRetryBufferSize,
+            MaxRetryBufferPerCallSize = options.MaxRetryBufferPerCallSize,
+            CompressionProviders = options.CompressionProviders,
+            LoggerFactory = options.LoggerFactory,
+            HttpClient = options.HttpClient,
+            HttpHandler = options.HttpHandler,
+            DisposeHttpClient = options.DisposeHttpClient,
+            ThrowOperationCanceledOnCancellation = options.ThrowOperationCanceledOnCancellation,
+            UnsafeUseInsecureChannelCallCredentials = options.UnsafeUseInsecureChannelCallCredentials,
+            ServiceConfig = options.ServiceConfig,
+#if NET8_0_OR_GREATER
+            DisableResolverServiceConfig = options.DisableResolverServiceConfig,
+            MaxReconnectBackoff = options.MaxReconnectBackoff,
+            InitialReconnectBackoff = options.InitialReconnectBackoff,
+#endif
+            ServiceProvider = options.ServiceProvider,
+            HttpVersion = options.HttpVersion,
+#if NET8_0_OR_GREATER
+            HttpVersionPolicy = options.HttpVersionPolicy,
+#endif
+        };
 
     // Builds the physical channel and the two gRPC clients for the given endpoint. Used for the initial (regular)
     // connection and for every global-cluster primary (re)connect.
@@ -694,7 +752,8 @@ public sealed partial class MilvusClientV2 : IDisposable
                     ChannelOptions = _connectConfig.ChannelOptions,
                     KeepAliveTime = _connectConfig.KeepAliveTime,
                     KeepAliveTimeout = _connectConfig.KeepAliveTimeout,
-                    KeepAliveWithoutCalls = _connectConfig.KeepAliveWithoutCalls
+                    KeepAliveWithoutCalls = _connectConfig.KeepAliveWithoutCalls,
+                    EnableZstdCompression = _connectConfig.EnableZstdCompression
                 });
 
             // Swap the channel and both clients transactionally: if anything after the channel creation fails the
@@ -835,6 +894,17 @@ public sealed partial class MilvusClientV2 : IDisposable
         }
     }
 
+    // Adds the request-encoding header so zstd-compressed requests are sent on this connection (no-op when zstd
+    // is disabled). Callers must include it whenever they rebuild the shared call-options metadata, mirroring how
+    // the dbname header is re-added on database/credential changes.
+    private void AddZstdRequestEncodingHeader(Metadata metadata)
+    {
+        if (_connectConfig.EnableZstdCompression)
+        {
+            metadata.Add(ZstdCompressionProvider.RequestCompressionHeader, ZstdCompressionProvider.Encoding);
+        }
+    }
+
     // After the current user's password is changed, rebuild the authorization header and call options so
     // subsequent RPCs authenticate with the new credentials (matching the Java SDK's resetConnection and
     // the C++ SDK's reconnect-with-new-credentials). No-op for ApiKey-based or a different user.
@@ -863,6 +933,8 @@ public sealed partial class MilvusClientV2 : IDisposable
                 metadata.Add("dbname", database);
             }
 
+            AddZstdRequestEncodingHeader(metadata);
+
             _callOptions = _callOptions.WithHeaders(metadata);
         }
     }
@@ -886,6 +958,8 @@ public sealed partial class MilvusClientV2 : IDisposable
             {
                 metadata.Add("dbname", database);
             }
+
+            AddZstdRequestEncodingHeader(metadata);
 
             _callOptions = _callOptions.WithHeaders(metadata);
 
