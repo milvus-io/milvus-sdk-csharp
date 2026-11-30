@@ -5,6 +5,7 @@ using Grpc.Net.Client;
 using Xunit;
 
 using Milvus.Client.V2;
+using Milvus.Client.V2.Requests.Collection;
 using Milvus.Client.V2.Requests.Utility;
 using Milvus.Client.V2.Types;
 using Milvus.Client.V2.Utils;
@@ -90,6 +91,43 @@ public class GlobalClusterApiTests
         await client.GetServerVersionAsync(new GetServerVersionReq(), TestContext.Current.CancellationToken);
         Assert.Contains("GetVersion", newPrimary.Service.Requests.Keys);
         Assert.DoesNotContain("GetVersion", oldPrimary.Service.Requests.Keys);
+    }
+
+    [Fact]
+    public async Task Failover_rebuild_preserves_zstd_compression_on_the_rebuilt_channel()
+    {
+        using var oldPrimary = new MockMilvusServer(enableZstd: true);
+        using var newPrimary = new MockMilvusServer(enableZstd: true);
+
+        string currentTopology = TopologyBody($"localhost:{OldPrimaryPort}", 1);
+        using var topologyHandler = new CapturingHandler(_ => { }, () => currentTopology);
+        using MilvusClientV2 client = new(
+            new ConnectConfig
+            {
+                Uri = "https://my.global-cluster.example.com",
+                ApiKey = "secret",
+                ChannelOptions = RoutingChannelOptions((OldPrimaryPort, oldPrimary), (NewPrimaryPort, newPrimary)),
+                EnableZstdCompression = true
+            },
+            topologyHandler,
+            _ => new[] { new SrvTarget(0, 0, 8443, "seed-a") });
+
+        await client.ConnectAsync(TestContext.Current.CancellationToken);
+        Assert.Equal($"localhost:{OldPrimaryPort}", client.PrimaryEndpoint);
+
+        // Before failover, RPCs are zstd-compressed against the old primary.
+        await client.ListCollectionsAsync(new ListCollectionsReq(), TestContext.Current.CancellationToken);
+        Assert.Equal("zstd", oldPrimary.Service.LastRequestEncoding);
+
+        // A topology change promotes the new primary and rebuilds the channel.
+        currentTopology = TopologyBody($"localhost:{NewPrimaryPort}", 2);
+        await client.RefreshGlobalTopologyAsync(TestContext.Current.CancellationToken);
+        Assert.Equal($"localhost:{NewPrimaryPort}", client.PrimaryEndpoint);
+
+        // The rebuilt channel must keep the zstd provider (config copy) and the shared call options must keep the
+        // request-encoding header, so the post-failover RPC stays zstd-compressed on the new primary.
+        await client.ListCollectionsAsync(new ListCollectionsReq(), TestContext.Current.CancellationToken);
+        Assert.Equal("zstd", newPrimary.Service.LastRequestEncoding);
     }
 
     [Fact]

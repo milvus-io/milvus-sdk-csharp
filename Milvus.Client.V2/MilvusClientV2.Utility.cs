@@ -521,6 +521,11 @@ public sealed partial class MilvusClientV2
             }
 
             metadata.Add("dbname", request.DatabaseName);
+
+            // Re-add the zstd request-encoding header: WithHeaders replaces the whole header set, so without it a
+            // database switch would silently drop request compression on a zstd-enabled connection.
+            AddZstdRequestEncodingHeader(metadata);
+
             _callOptions = _callOptions.WithHeaders(metadata);
             _database = request.DatabaseName;
         }

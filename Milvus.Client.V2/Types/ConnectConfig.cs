@@ -79,6 +79,13 @@ public sealed class ConnectConfig
     public GrpcChannelOptions? ChannelOptions { get; set; }
 
     /// <summary>
+    /// When true, gRPC messages sent on this connection are compressed with zstd and zstd-compressed responses
+    /// are accepted. Disabled by default. The server must support the zstd gRPC message encoding (the Milvus
+    /// proxy), otherwise calls fail with <c>Unimplemented</c>.
+    /// </summary>
+    public bool EnableZstdCompression { get; set; }
+
+    /// <summary>
     /// The retry policy applied to RPC calls. When <c>null</c>, a default <see cref="RetryConfig" /> is used.
     /// </summary>
     public RetryConfig? Retry { get; set; }

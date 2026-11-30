@@ -1,6 +1,7 @@
 using Grpc.Net.Client;
 using Milvus.Client.V2.Responses.Index;
 using Milvus.Client.V2.Types;
+using Milvus.Client.V2.Utils;
 using Grpc.Core;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -115,6 +116,12 @@ internal sealed class MockMilvusService : MilvusService.MilvusServiceBase
     /// The value of the <c>dbname</c> header on the most recent <c>HasCollection</c> request.
     /// </summary>
     public string? LastRequestDbName { get; private set; }
+
+    /// <summary>
+    /// The value of the <c>grpc-encoding</c> header on the most recent <c>ShowCollections</c> request
+    /// (<c>null</c> when the client did not compress the request).
+    /// </summary>
+    public string? LastRequestEncoding { get; private set; }
     public Milvus.Client.Grpc.ClientInfo? LastConnectClientInfo { get; private set; }
 
     public override Task<Milvus.Client.Grpc.Status> CreateCollection(
@@ -149,6 +156,9 @@ internal sealed class MockMilvusService : MilvusService.MilvusServiceBase
         ShowCollectionsRequest request, ServerCallContext context)
     {
         Record(nameof(ShowCollections), request);
+        // grpc-encoding is consumed by the ASP.NET Core gRPC server to decompress the message, so it is read
+        // from the raw HTTP request headers rather than ServerCallContext.RequestHeaders.
+        LastRequestEncoding = context.GetHttpContext().Request.Headers["grpc-encoding"];
         var response = new ShowCollectionsResponse { Status = NextStatus() };
         response.CollectionNames.AddRange(CollectionNames);
         return Task.FromResult(response);
@@ -1878,7 +1888,7 @@ internal sealed class MockMilvusServer : IDisposable
 {
     private readonly IHost _host;
 
-    public MockMilvusServer()
+    public MockMilvusServer(bool enableZstd = false)
     {
         // The TestServer default base address is http://localhost/ for every instance, so give each server a
         // unique logical path. Note this does NOT isolate the process-wide caches: the client normalizes the
@@ -1897,7 +1907,17 @@ internal sealed class MockMilvusServer : IDisposable
                     {
                         services.AddSingleton<MockMilvusService>();
                         services.AddSingleton<MockClientTelemetryService>();
-                        services.AddGrpc();
+                        services.AddGrpc(options =>
+                        {
+                            if (enableZstd)
+                            {
+                                // Accept zstd-compressed requests and reply with zstd-compressed responses so
+                                // compression can be exercised end-to-end without a real Milvus.
+                                options.CompressionProviders.Add(new ZstdCompressionProvider());
+                                options.ResponseCompressionAlgorithm = "zstd";
+                                options.ResponseCompressionLevel = System.IO.Compression.CompressionLevel.Fastest;
+                            }
+                        });
                     })
                     .Configure(app =>
                     {
