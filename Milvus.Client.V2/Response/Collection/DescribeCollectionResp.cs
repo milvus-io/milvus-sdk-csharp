@@ -246,7 +246,8 @@ public sealed class DescribeCollectionResp
                 grpcStruct.Name,
                 string.IsNullOrEmpty(grpcStruct.Description) ? "" : grpcStruct.Description)
             {
-                Nullable = grpcStruct.Nullable
+                Nullable = grpcStruct.Nullable,
+                ExternalField = string.IsNullOrEmpty(grpcStruct.ExternalField) ? null : grpcStruct.ExternalField
             };
 
             foreach (Grpc.KeyValuePair parameter in grpcStruct.TypeParams)
@@ -304,7 +305,8 @@ public sealed class DescribeCollectionResp
                     // struct element's value for this sub-field may be null); the wire nullable carries the
                     // struct's row-level nullability and is not stored per sub-field.
                     Nullable = grpcSubField.ElementNullable,
-                    ElementDataType = isNestedArray ? (DataType)leaf!.LeafType : null
+                    ElementDataType = isNestedArray ? (DataType)leaf!.LeafType : null,
+                    ExternalField = string.IsNullOrEmpty(grpcSubField.ExternalField) ? null : grpcSubField.ExternalField
                 };
 
                 if (isNestedArray)

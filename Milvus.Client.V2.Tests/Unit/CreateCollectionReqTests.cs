@@ -207,6 +207,36 @@ public class CreateCollectionReqTests
     }
 
     [Fact]
+    public void ToGrpc_encodes_struct_external_field()
+    {
+        // A struct field on an external collection maps to a source Struct column via the wire external_field
+        // (mirroring the Java/Rust SDKs); it rides along on the StructArrayFieldSchema itself.
+        var request = new CreateCollectionReq
+        {
+            CollectionName = "book",
+            Schema = new CollectionSchema
+            {
+                Fields = { new FieldSchema("id", DataType.Int64, isPrimaryKey: true) },
+                StructFields =
+                {
+                    new StructFieldSchema("st")
+                    {
+                        MaxCapacity = 4,
+                        ExternalField = "ext_st",
+                        Fields = { new FieldSchema("x", DataType.Int32) }
+                    }
+                }
+            }
+        };
+
+        Milvus.Client.Grpc.CreateCollectionRequest grpc = request.ToGrpcCreateCollectionRequest();
+        var schema = Milvus.Client.Grpc.CollectionSchema.Parser.ParseFrom(grpc.Schema);
+
+        Milvus.Client.Grpc.StructArrayFieldSchema structField = Assert.Single(schema.StructArrayFields);
+        Assert.Equal("ext_st", structField.ExternalField);
+    }
+
+    [Fact]
     public void ToGrpc_stamps_struct_nullable_and_inherits_to_sub_fields()
     {
         // A nullable struct is stamped on the wire and its row-level nullable flag is applied to every

@@ -457,6 +457,7 @@ public class CollectionReqTests
         {
             MaxCapacity = 8,
             Nullable = true,
+            ExternalField = "ext_meta",
             Fields =
             {
                 new FieldSchema("int32", DataType.Int32),
@@ -477,6 +478,7 @@ public class CollectionReqTests
         Grpc.StructArrayFieldSchema grpcStruct = grpc.StructArrayFieldSchema;
         Assert.Equal("extra_meta", grpcStruct.Name);
         Assert.Equal("additional metadata", grpcStruct.Description);
+        Assert.Equal("ext_meta", grpcStruct.ExternalField);
         Assert.True(grpcStruct.Nullable);
         Assert.Equal(3, grpcStruct.Fields.Count);
 

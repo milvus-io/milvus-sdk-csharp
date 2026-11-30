@@ -32,16 +32,21 @@ public sealed class RowPolicyInfo
             policy.CheckExpr,
             policy.Description);
 
-    // Guard unrecognized proto values exactly like MapAction so a future or unrecognized policy-type code
+    // Validate against the SDK RowPolicyType enum, not the proto enum, for the same reason as MapAction: the
+    // proto enum can define codes the SDK does not yet mirror, so a future or unrecognized policy-type code
     // (e.g. proto3 UNRECOGNIZED = -1, or a value added by a newer server than this proto submodule) surfaces
     // as RowPolicyType.Unknown instead of an out-of-range numeric enum value callers cannot pattern-match.
     private static RowPolicyType MapPolicyType(Grpc.RowPolicyType policyType)
-        => Enum.IsDefined(typeof(Grpc.RowPolicyType), (int)policyType)
+        => Enum.IsDefined(typeof(RowPolicyType), (int)policyType)
             ? (RowPolicyType)(int)policyType
             : RowPolicyType.Unknown;
 
+    // Validate against the SDK RowPolicyAction enum, not the proto enum: the proto enum can define codes the
+    // SDK does not yet mirror (e.g. RowPolicyAction.Update = 8, added to the proto submodule ahead of the SDK),
+    // so a server returning such a code must still surface as RowPolicyAction.Unknown instead of an out-of-range
+    // numeric enum value callers cannot pattern-match (aligned with the Java SDK, which maps no code to null).
     private static RowPolicyAction MapAction(Grpc.RowPolicyAction action)
-        => Enum.IsDefined(typeof(Grpc.RowPolicyAction), (int)action)
+        => Enum.IsDefined(typeof(RowPolicyAction), (int)action)
             ? (RowPolicyAction)(int)action
             : RowPolicyAction.Unknown;
 

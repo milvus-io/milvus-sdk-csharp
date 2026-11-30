@@ -55,6 +55,20 @@ public class RlsRespTests
     }
 
     [Fact]
+    public void RowPolicyInfo_maps_proto_defined_but_unmirrored_action_to_unknown()
+    {
+        // The proto submodule defines RowPolicyAction.Update = 8 ahead of the SDK enum (which stops at
+        // HybridSearch = 7); a server returning it must surface as Unknown, not as an out-of-range numeric
+        // (RowPolicyAction)8 value callers cannot pattern-match.
+        var policy = new Grpc.RowPolicy { PolicyName = "policy1", PolicyType = Grpc.RowPolicyType.Restrictive };
+        policy.Actions.Add(Grpc.RowPolicyAction.Update);
+
+        RowPolicyInfo info = RowPolicyInfo.FromGrpc(policy);
+
+        Assert.Equal(new[] { RowPolicyAction.Unknown }, info.Actions);
+    }
+
+    [Fact]
     public void ListRowPoliciesResp_maps_policies()
     {
         var response = new Grpc.ListRowPoliciesResponse

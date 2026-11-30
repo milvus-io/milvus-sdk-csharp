@@ -49,6 +49,14 @@ public sealed class StructFieldSchema
     public bool Nullable { get; set; }
 
     /// <summary>
+    /// The external field name this struct field maps to. On an external collection, this maps the struct-array
+    /// field to a source Struct column of the collection's external source; the server matches each sub-field's
+    /// name within that column. It only applies when the collection declares an external source and is
+    /// <see langword="null" /> when unset (sent as an empty string on the wire).
+    /// </summary>
+    public string? ExternalField { get; set; }
+
+    /// <summary>
     /// Additional per-struct <c>type_params</c> to send on the wire, mirroring the Java SDK's
     /// <c>StructFieldSchema.typeParams</c> / pymilvus struct params. Supported keys include <c>warmup</c> and
     /// <c>mmap.enabled</c> (pymilvus accepts <c>mmap_enabled</c> and normalizes it to <c>mmap.enabled</c>; the C#
