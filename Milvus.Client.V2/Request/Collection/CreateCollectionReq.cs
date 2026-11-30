@@ -281,10 +281,10 @@ public sealed class CreateCollectionReq
     // Encodes a struct field as a proto StructArrayFieldSchema. Each sub-field becomes a proto FieldSchema
     // whose data type is Array (scalar sub-fields) or ArrayOfVector (vector sub-fields), with the real type in
     // element_type, the struct's max capacity carried as a max_capacity type param, and the struct's row-level
-    // nullable flag propagated to every sub-field's wire nullable. A sub-field's own element-level nullability
-    // travels on the wire element_nullable; a nested Array sub-field additionally carries a recursive
-    // type_schema. Mirrors the Java/C++/Rust SDK struct encoding. Shared by the create-collection path and
-    // AddCollectionStructField.
+    // nullable flag propagated to every sub-field's wire nullable. The struct's external_field mapping rides
+    // along on the struct schema. A sub-field's own element-level nullability travels on the wire
+    // element_nullable; a nested Array sub-field additionally carries a recursive type_schema. Mirrors the
+    // Java/C++/Rust SDK struct encoding. Shared by the create-collection path and AddCollectionStructField.
     internal static Grpc.StructArrayFieldSchema ConvertToGrpcStructFieldSchema(StructFieldSchema structField, bool nullable)
     {
         if (structField.MaxCapacity <= 0)
@@ -303,7 +303,8 @@ public sealed class CreateCollectionReq
         {
             Name = structField.Name,
             Description = structField.Description,
-            Nullable = nullable
+            Nullable = nullable,
+            ExternalField = structField.ExternalField ?? ""
         };
 
         // Struct-level type_params (e.g. warmup, mmap.enabled) ride along, matching the Java SDK's

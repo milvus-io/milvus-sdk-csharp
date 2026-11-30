@@ -602,4 +602,54 @@ public class CollectionRespTests
         Assert.Equal(8, tags.MaxCapacity);
         Assert.Equal(16, tags.MaxLength);
     }
+
+    [Fact]
+    public void DescribeCollection_reads_struct_external_field()
+    {
+        // A struct field's external_field mapping survives describe: the SDK struct field carries the source
+        // Struct column name back, mirroring the Java/Rust SDKs.
+        var grpcSchema = new Grpc.CollectionSchema
+        {
+            StructArrayFields =
+            {
+                new Grpc.StructArrayFieldSchema
+                {
+                    Name = "clips",
+                    ExternalField = "ext_clips",
+                    Fields = { new Grpc.FieldSchema { Name = "score", ElementType = Grpc.DataType.Int32 } }
+                }
+            }
+        };
+
+        CollectionSchema schema = DescribeCollectionResp.ConvertSchema(grpcSchema);
+
+        StructFieldSchema structField = Assert.Single(schema.StructFields);
+        Assert.Equal("ext_clips", structField.ExternalField);
+    }
+
+    [Fact]
+    public void DescribeCollection_reads_struct_sub_field_external_field()
+    {
+        // A struct sub-field's own external_field mapping also survives describe (a FieldSchema-level mapping
+        // that C++/Java/Rust round-trip on the struct's child sub-fields), mirroring those SDKs.
+        var grpcSchema = new Grpc.CollectionSchema
+        {
+            StructArrayFields =
+            {
+                new Grpc.StructArrayFieldSchema
+                {
+                    Name = "clips",
+                    Fields =
+                    {
+                        new Grpc.FieldSchema { Name = "score", ElementType = Grpc.DataType.Int32, ExternalField = "ext_score" }
+                    }
+                }
+            }
+        };
+
+        CollectionSchema schema = DescribeCollectionResp.ConvertSchema(grpcSchema);
+
+        FieldSchema subField = Assert.Single(Assert.Single(schema.StructFields).Fields);
+        Assert.Equal("ext_score", subField.ExternalField);
+    }
 }

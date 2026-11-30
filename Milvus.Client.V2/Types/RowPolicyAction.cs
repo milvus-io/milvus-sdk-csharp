@@ -4,8 +4,10 @@ namespace Milvus.Client.V2.Types;
 /// The operation action governed by a row policy.
 /// </summary>
 /// <remarks>
-/// Mirrors the Java SDK's <c>RowPolicyAction</c> enum and the proto <c>RowPolicyAction</c> values.
-/// Values 0-4 are the original public RLS contract and must not be renumbered.
+/// Values 0-7 mirror the Java SDK's <c>RowPolicyAction</c> enum and the proto <c>RowPolicyAction</c> values.
+/// Values 0-4 are the original public RLS contract and must not be renumbered. The SDK intentionally stops at
+/// <c>HybridSearch = 7</c>: newer proto codes (e.g. <c>Update = 8</c>) surface as <see cref="RowPolicyAction.Unknown" />
+/// rather than being added here, keeping parity with the Java/Rust SDKs.
 /// </remarks>
 public enum RowPolicyAction
 {
