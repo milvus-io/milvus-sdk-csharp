@@ -25,9 +25,9 @@ public sealed class AddCollectionFunctionReq
     public string CollectionName { get; set; } = "";
 
     /// <summary>
-    /// The schema of the function to add.
+    /// The function to add.
     /// </summary>
-    public FunctionSchema Function { get; set; } = null!;
+    public Function Function { get; set; } = null!;
     internal Grpc.AddCollectionFunctionRequest ToGrpcAddCollectionFunctionRequest(long collectionId)
     {
         Verify.NotNullOrWhiteSpace(CollectionName);

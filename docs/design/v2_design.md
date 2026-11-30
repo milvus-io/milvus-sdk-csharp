@@ -143,7 +143,7 @@ Milvus.Client.V2/
 │   ├── RetryConfig.cs                # Retry parameters (§5.2)
 │   ├── DataType.cs  ConsistencyLevel.cs  FunctionType.cs
 │   ├── IndexType.cs  MetricType.cs      # planned (§4.15)
-│   ├── FieldSchema.cs  CollectionSchema.cs  FunctionSchema.cs
+│   ├── FieldSchema.cs  CollectionSchema.cs  Function.cs
 │   └── FieldData.cs  SparseVector.cs  HealthState.cs
 │
 └── Utils/                            # Internal helpers

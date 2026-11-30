@@ -9,10 +9,9 @@ namespace Milvus.Client.V2.Tests.Unit.Types;
 public class TypesModelsTests
 {
     [Fact]
-    public void FunctionSchema_constructor_sets_all_properties()
+    public void Function_constructor_sets_all_properties()
     {
-        var schema = new FunctionSchema(
-            "bm25_fn", FunctionType.Bm25, new[] { "text" }, new[] { "sparse" }, "Full-text search");
+        var schema = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" }, description: "Full-text search");
 
         Assert.Equal(0, schema.Id); // never assigned, defaults to 0
         Assert.Equal("bm25_fn", schema.Name);
@@ -23,17 +22,17 @@ public class TypesModelsTests
     }
 
     [Fact]
-    public void FunctionSchema_default_description_is_empty_string()
+    public void Function_default_description_is_empty_string()
     {
-        var schema = new FunctionSchema("embed", FunctionType.TextEmbedding, new[] { "in" }, new[] { "out" });
+        var schema = new Function("embed", FunctionType.TextEmbedding, inputFieldNames: new[] { "in" }, outputFieldNames: new[] { "out" });
 
         Assert.Equal("", schema.Description);
     }
 
     [Fact]
-    public void FunctionSchema_CreateBm25_builds_bm25_schema()
+    public void Function_generic_constructor_builds_bm25_schema()
     {
-        var schema = FunctionSchema.CreateBm25("bm25", "input", "output", "desc");
+        var schema = new Function("bm25", FunctionType.Bm25, inputFieldNames: new[] { "input" }, outputFieldNames: new[] { "output" }, description: "desc");
 
         Assert.Equal("bm25", schema.Name);
         Assert.Equal(FunctionType.Bm25, schema.Type);
@@ -43,17 +42,17 @@ public class TypesModelsTests
     }
 
     [Fact]
-    public void FunctionSchema_rejects_null_or_blank_name()
+    public void Function_rejects_null_or_blank_name()
     {
-        Assert.Throws<ArgumentNullException>(() => new FunctionSchema(null!, FunctionType.Bm25, new[] { "i" }, new[] { "o" }));
-        Assert.Throws<ArgumentException>(() => new FunctionSchema(" ", FunctionType.Bm25, new[] { "i" }, new[] { "o" }));
+        Assert.Throws<ArgumentNullException>(() => new Function(null!, FunctionType.Bm25, new[] { "i" }, new[] { "o" }));
+        Assert.Throws<ArgumentException>(() => new Function(" ", FunctionType.Bm25, inputFieldNames: new[] { "i" }, outputFieldNames: new[] { "o" }));
     }
 
     [Fact]
-    public void FunctionSchema_rejects_null_field_name_lists()
+    public void Function_rejects_null_field_name_lists()
     {
-        Assert.Throws<ArgumentNullException>(() => new FunctionSchema("f", FunctionType.Bm25, null!, new[] { "o" }));
-        Assert.Throws<ArgumentNullException>(() => new FunctionSchema("f", FunctionType.Bm25, new[] { "i" }, null!));
+        Assert.Throws<ArgumentNullException>(() => new Function("f", FunctionType.Bm25, null!, new[] { "o" }));
+        Assert.Throws<ArgumentNullException>(() => new Function("f", FunctionType.Bm25, new[] { "i" }, null!));
     }
 
     [Fact]
@@ -72,7 +71,7 @@ public class TypesModelsTests
     }
 
     [Fact]
-    public void FunctionSchema_roundtrips_server_assigned_id()
+    public void Function_roundtrips_server_assigned_id()
     {
         var grpc = new Grpc.FunctionSchema
         {
@@ -83,12 +82,16 @@ public class TypesModelsTests
         };
         grpc.InputFieldNames.Add("text");
         grpc.OutputFieldNames.Add("sparse");
+        grpc.InputFieldIds.Add(101);
+        grpc.OutputFieldIds.Add(202);
 
-        FunctionSchema schema = FunctionSchema.FromGrpc(grpc);
+        Function schema = Function.FromGrpc(grpc);
 
         Assert.Equal(42, schema.Id);
         Assert.Equal("bm25_fn", schema.Name);
         Assert.Equal(FunctionType.Bm25, schema.Type);
+        Assert.Equal(new[] { 101L }, schema.InputFieldIds);
+        Assert.Equal(new[] { 202L }, schema.OutputFieldIds);
 
         Grpc.FunctionSchema back = schema.ToGrpcFunctionSchema();
 
@@ -96,13 +99,15 @@ public class TypesModelsTests
         Assert.Equal(Grpc.FunctionType.Bm25, back.Type);
         Assert.Equal(new[] { "text" }, back.InputFieldNames);
         Assert.Equal(new[] { "sparse" }, back.OutputFieldNames);
+        // Field IDs are server-assigned describe-only metadata; create (ToGrpc) does not send them.
+        Assert.Empty(back.InputFieldIds);
+        Assert.Empty(back.OutputFieldIds);
     }
 
     [Fact]
-    public void FunctionSchema_ToGrpc_maps_all_members()
+    public void Function_ToGrpc_maps_all_members()
     {
-        var schema = new FunctionSchema(
-            "bm25_fn", FunctionType.Bm25, new[] { "a", "b" }, new[] { "c" }, "desc");
+        var schema = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "a", "b" }, outputFieldNames: new[] { "c" }, description: "desc");
 
         Grpc.FunctionSchema grpc = schema.ToGrpcFunctionSchema();
 
@@ -111,6 +116,63 @@ public class TypesModelsTests
         Assert.Equal("desc", grpc.Description);
         Assert.Equal(new[] { "a", "b" }, grpc.InputFieldNames);
         Assert.Equal(new[] { "c" }, grpc.OutputFieldNames);
+    }
+
+    [Fact]
+    public void Function_roundtrips_params_from_grpc()
+    {
+        // Describe/round-trip direction: FromGrpc must surface non-empty wire params (not just the setter ->
+        // ToGrpc direction covered by Function_params_are_settable_for_any_function_type).
+        var grpc = new Grpc.FunctionSchema
+        {
+            Name = "emb",
+            Type = Grpc.FunctionType.TextEmbedding
+        };
+        grpc.InputFieldNames.Add("text");
+        grpc.OutputFieldNames.Add("vector");
+        grpc.Params.Add(new Grpc.KeyValuePair { Key = "model_name", Value = "bge-large-en-v1.5" });
+        grpc.Params.Add(new Grpc.KeyValuePair { Key = "dim", Value = "1024" });
+
+        Function schema = Function.FromGrpc(grpc);
+
+        Assert.Equal(
+            new Dictionary<string, string> { ["model_name"] = "bge-large-en-v1.5", ["dim"] = "1024" },
+            schema.Params);
+
+        Grpc.FunctionSchema back = schema.ToGrpcFunctionSchema();
+        Assert.Equal("bge-large-en-v1.5", back.Params.Single(p => p.Key == "model_name").Value);
+        Assert.Equal("1024", back.Params.Single(p => p.Key == "dim").Value);
+    }
+
+    [Fact]
+    public void Function_params_are_settable_for_any_function_type()
+    {
+        // The generic creation path is open: any function type can carry free-form params (e.g. a
+        // TextEmbedding function's model_name), not just BM25.
+        var schema = new Function("emb", FunctionType.TextEmbedding, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "vector" })
+        {
+            Params = new Dictionary<string, string>
+            {
+                ["model_name"] = "bge-large-en-v1.5",
+                ["dim"] = "1024"
+            }
+        };
+
+        Assert.Equal(
+            new Dictionary<string, string> { ["model_name"] = "bge-large-en-v1.5", ["dim"] = "1024" },
+            schema.Params);
+
+        Grpc.FunctionSchema grpc = schema.ToGrpcFunctionSchema();
+        Assert.Equal("bge-large-en-v1.5", grpc.Params.Single(p => p.Key == "model_name").Value);
+        Assert.Equal("1024", grpc.Params.Single(p => p.Key == "dim").Value);
+    }
+
+    [Fact]
+    public void Function_params_default_to_null()
+    {
+        var schema = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" });
+
+        Assert.Null(schema.Params);
     }
 
     [Fact]

@@ -17,7 +17,7 @@ namespace Milvus.Examples;
 /// <remarks>
 /// <para><b>Purpose:</b> show BM25-based lexical search end to end: define a <c>FunctionType.BM25</c>
 /// function over a VARCHAR field, insert text rows, and search with plain text instead of a vector.</para>
-/// <para><b>APIs used:</b> <c>CreateCollectionAsync</c> (with a BM25 <c>FunctionSchema</c>),
+/// <para><b>APIs used:</b> <c>CreateCollectionAsync</c> (with a BM25 <c>Function</c>),
 /// <c>CreateIndexAsync</c> (sparse-inverted-index + BM25 metric), <c>InsertAsync</c>, <c>SearchAsync</c>
 /// with <c>Texts</c>, and a <c>TEXT_MATCH</c> filter expression.</para>
 /// <para><b>Expected output:</b> hit rows for each text query, then "Done.".</para>
@@ -42,7 +42,7 @@ public static class FullTextSearchExample
         // TEXT_MATCH filtering requires enableMatch (in addition to enableAnalyzer for BM25).
         schema.Fields.Add(FieldSchema.CreateVarchar("text", maxLength: 65535, enableAnalyzer: true, enableMatch: true));
         // BM25 function: Milvus generates the sparse vectors for "text" into "vector" at insert time.
-        schema.Functions.Add(FunctionSchema.CreateBm25("function_bm25", "text", "vector"));
+        schema.Functions.Add(new Function("function_bm25", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "vector" }));
 
         await client.CreateCollectionAsync(new CreateCollectionReq
         {

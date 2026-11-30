@@ -652,4 +652,34 @@ public class CollectionRespTests
         FieldSchema subField = Assert.Single(Assert.Single(schema.StructFields).Fields);
         Assert.Equal("ext_score", subField.ExternalField);
     }
+
+    [Fact]
+    public void DescribeCollection_reads_functions()
+    {
+        // The describe read-back maps proto FunctionSchema entries into SDK Function objects via
+        // Function.FromGrpc (name/type/id/description/input/output and params).
+        var grpcFunction = new Grpc.FunctionSchema
+        {
+            Name = "bm25_fn",
+            Id = 42,
+            Type = Grpc.FunctionType.Bm25,
+            Description = "desc"
+        };
+        grpcFunction.InputFieldNames.Add("text");
+        grpcFunction.OutputFieldNames.Add("sparse");
+        grpcFunction.Params.Add(new Grpc.KeyValuePair { Key = "k", Value = "60" });
+
+        var grpcSchema = new Grpc.CollectionSchema { Functions = { grpcFunction } };
+
+        CollectionSchema schema = DescribeCollectionResp.ConvertSchema(grpcSchema);
+
+        Function function = Assert.Single(schema.Functions);
+        Assert.Equal("bm25_fn", function.Name);
+        Assert.Equal(42, function.Id);
+        Assert.Equal(FunctionType.Bm25, function.Type);
+        Assert.Equal("desc", function.Description);
+        Assert.Equal(new[] { "text" }, function.InputFieldNames);
+        Assert.Equal(new[] { "sparse" }, function.OutputFieldNames);
+        Assert.Equal("60", function.Params!["k"]);
+    }
 }

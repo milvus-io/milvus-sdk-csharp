@@ -124,7 +124,7 @@ public sealed class CreateCollectionReq
             grpcSchema.ExternalSpec = Schema.ExternalSpec;
         }
 
-        foreach (FunctionSchema function in Schema.Functions)
+        foreach (Function function in Schema.Functions)
         {
             grpcSchema.Functions.Add(function.ToGrpcFunctionSchema());
         }

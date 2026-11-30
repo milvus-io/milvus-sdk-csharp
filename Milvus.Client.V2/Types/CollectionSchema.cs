@@ -6,7 +6,7 @@ namespace Milvus.Client.V2.Types;
 public sealed class CollectionSchema
 {
     private readonly List<FieldSchema> _fields = new();
-    private readonly List<FunctionSchema> _functions = new();
+    private readonly List<Function> _functions = new();
     private readonly List<StructFieldSchema> _structFields = new();
 
     /// <summary>
@@ -27,7 +27,7 @@ public sealed class CollectionSchema
     /// <summary>
     /// The functions defined in the schema (e.g. BM25 full-text search functions).
     /// </summary>
-    public IList<FunctionSchema> Functions => _functions;
+    public IList<Function> Functions => _functions;
 
     /// <summary>
     /// The struct fields defined in the schema.

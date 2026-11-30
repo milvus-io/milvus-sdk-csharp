@@ -76,7 +76,7 @@ public static class MultiAnalyzerExample
                     // vector field the server requires.
                     new FieldSchema("sparse", DataType.SparseFloatVector)
                 },
-                Functions = { FunctionSchema.CreateBm25("function_bm25", "text", "sparse") }
+                Functions = { new Function("function_bm25", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" }) }
             }
         });
         #endregion

@@ -34,7 +34,7 @@ public sealed class AddFunctionFieldReq
     /// <summary>
     /// The function to add, e.g. a BM25 function whose output field is <see cref="Field" />.
     /// </summary>
-    public FunctionSchema Function { get; set; } = null!;
+    public Function Function { get; set; } = null!;
 
     /// <summary>
     /// The index to bind to the function's output field. An explicit, non-<see cref="IndexType.Invalid" />

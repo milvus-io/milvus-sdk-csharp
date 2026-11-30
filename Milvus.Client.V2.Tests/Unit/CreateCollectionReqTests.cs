@@ -69,7 +69,7 @@ public class CreateCollectionReqTests
                 },
                 Functions =
                 {
-                    FunctionSchema.CreateBm25("bm25", "title", "sparse", "full-text search")
+                    new Function("bm25", FunctionType.Bm25, inputFieldNames: new[] { "title" }, outputFieldNames: new[] { "sparse" }, description: "full-text search")
                 }
             },
             NumPartitions = 8
