@@ -149,7 +149,7 @@ public class VectorFieldDataAndRerankerTests
 
         FunctionScore? score = reranker.ToFunctionScore();
         Assert.NotNull(score);
-        FunctionSchema function = Assert.Single(score.Functions);
+        Function function = Assert.Single(score.Functions);
         Assert.Equal("boost_fn", function.Name);
         Assert.Equal(FunctionType.Rerank, function.Type);
         Assert.Equal("boost", function.Params!["reranker"]);
@@ -190,7 +190,7 @@ public class VectorFieldDataAndRerankerTests
         Assert.Equal("50", reranker.Params["scale"]);
         Assert.Equal("0.5", reranker.Params["decay"]);
 
-        FunctionSchema function = Assert.Single(reranker.ToFunctionScore()!.Functions);
+        Function function = Assert.Single(reranker.ToFunctionScore()!.Functions);
         Assert.Equal(new[] { "price" }, function.InputFieldNames);
         Assert.Equal("decay", function.Params!["reranker"]);
     }
@@ -217,7 +217,7 @@ public class VectorFieldDataAndRerankerTests
         Assert.Contains("what is milvus?", reranker.Params["queries"]);
         Assert.Equal("http://localhost:8000/v1/rerank", reranker.Params["endpoint"]);
 
-        FunctionSchema function = Assert.Single(reranker.ToFunctionScore()!.Functions);
+        Function function = Assert.Single(reranker.ToFunctionScore()!.Functions);
         Assert.Equal("model", function.Params!["reranker"]);
     }
 
@@ -226,5 +226,39 @@ public class VectorFieldDataAndRerankerTests
     {
         Assert.Null(new RrfReranker().ToFunctionScore());
         Assert.Null(new WeightedReranker(1f).ToFunctionScore());
+    }
+
+    [Fact]
+    public void FunctionReranker_without_params_still_maps_to_function_score()
+    {
+        // A function-score reranker with no configured params takes the empty-params branch and still
+        // produces a FunctionScore carrying only the reranker strategy param.
+        var reranker = new BoostRerank("boost_fn");
+
+        Function function = Assert.Single(reranker.ToFunctionScore()!.Functions);
+        Assert.Equal(FunctionType.Rerank, function.Type);
+        Assert.Equal("boost", function.Params!["reranker"]);
+        Assert.Single(function.Params);
+    }
+
+    [Fact]
+    public void FunctionScore_ToGrpc_maps_functions_and_params()
+    {
+        var score = new FunctionScore();
+        score.Functions.Add(new Function(
+            "boost_fn", FunctionType.Rerank,
+            inputFieldNames: Array.Empty<string>(), outputFieldNames: Array.Empty<string>())
+        {
+            Params = new Dictionary<string, string> { ["reranker"] = "boost", ["weight"] = "1.5" }
+        });
+        score.Params["k"] = "10";
+
+        Grpc.FunctionScore grpc = score.ToGrpcFunctionScore();
+
+        Grpc.FunctionSchema function = Assert.Single(grpc.Functions);
+        Assert.Equal("boost_fn", function.Name);
+        Assert.Equal(Grpc.FunctionType.Rerank, function.Type);
+        Assert.Equal("boost", function.Params.Single(p => p.Key == "reranker").Value);
+        Assert.Equal("10", grpc.Params.Single(p => p.Key == "k").Value);
     }
 }

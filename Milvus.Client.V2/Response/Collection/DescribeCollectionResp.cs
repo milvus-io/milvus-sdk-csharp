@@ -157,7 +157,7 @@ public sealed class DescribeCollectionResp
 
         foreach (Grpc.FunctionSchema grpcFunction in grpcSchema.Functions)
         {
-            schema.Functions.Add(FunctionSchema.FromGrpc(grpcFunction));
+            schema.Functions.Add(Function.FromGrpc(grpcFunction));
         }
 
         foreach (Grpc.FieldSchema grpcField in grpcSchema.Fields)

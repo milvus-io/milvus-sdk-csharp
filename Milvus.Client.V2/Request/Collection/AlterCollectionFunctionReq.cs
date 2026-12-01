@@ -24,9 +24,9 @@ public sealed class AlterCollectionFunctionReq
     public string FunctionName { get; set; } = "";
 
     /// <summary>
-    /// The new schema of the function.
+    /// The function to alter.
     /// </summary>
-    public FunctionSchema Function { get; set; } = null!;
+    public Function Function { get; set; } = null!;
     internal Grpc.AlterCollectionFunctionRequest ToGrpcAlterCollectionFunctionRequest(long collectionId)
     {
         Verify.NotNullOrWhiteSpace(CollectionName);

@@ -11,9 +11,9 @@ namespace Milvus.Client.V2.Types;
 public sealed class FunctionScore
 {
     /// <summary>
-    /// The rerank functions, each a <see cref="FunctionSchema" /> of type <see cref="FunctionType.Rerank" />.
+    /// The rerank functions, each a <see cref="Function" /> of type <see cref="FunctionType.Rerank" />.
     /// </summary>
-    public IList<FunctionSchema> Functions { get; } = new List<FunctionSchema>();
+    public IList<Function> Functions { get; } = new List<Function>();
 
     /// <summary>
     /// Function-score-level parameters (sent as the proto <c>FunctionScore.params</c> key-value pairs).
@@ -26,7 +26,7 @@ public sealed class FunctionScore
     internal Grpc.FunctionScore ToGrpcFunctionScore()
     {
         var result = new Grpc.FunctionScore();
-        foreach (FunctionSchema function in Functions)
+        foreach (Function function in Functions)
         {
             result.Functions.Add(function.ToGrpcFunctionSchema());
         }

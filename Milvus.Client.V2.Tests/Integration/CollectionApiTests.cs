@@ -283,7 +283,7 @@ public class CollectionApiForwardingTests
             new AddCollectionFunctionReq
             {
                 CollectionName = "add_func_coll",
-                Function = FunctionSchema.CreateBm25("bm25_func", "text", "sparse")
+                Function = new Function("bm25_func", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" })
             },
             TestContext.Current.CancellationToken);
 
@@ -329,7 +329,7 @@ public class CollectionApiForwardingTests
             {
                 CollectionName = "alter_func_coll",
                 FunctionName = "bm25_func",
-                Function = FunctionSchema.CreateBm25("bm25_func", "text", "sparse")
+                Function = new Function("bm25_func", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" })
             },
             TestContext.Current.CancellationToken);
 
@@ -981,7 +981,7 @@ public class CollectionApiForwardingTests
             {
                 CollectionName = "add_func_field_coll",
                 Field = FieldSchema.CreateSparseFloatVector("sparse"),
-                Function = FunctionSchema.CreateBm25("bm25_fn", "text", "sparse"),
+                Function = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" }),
                 IndexParam = new IndexParam("sparse", "sparse_idx", IndexType.SparseInvertedIndex, MetricType.Bm25)
             },
             TestContext.Current.CancellationToken);
@@ -1065,7 +1065,7 @@ public class CollectionApiForwardingTests
             {
                 CollectionName = "schema_evolve_coll",
                 Field = FieldSchema.CreateSparseFloatVector("sparse"),
-                Function = FunctionSchema.CreateBm25("bm25_fn", "text", "sparse"),
+                Function = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" }),
                 IndexParam = new IndexParam("sparse", null, IndexType.SparseInvertedIndex, MetricType.Bm25)
             }, TestContext.Current.CancellationToken);
             await client.DescribeCollectionAsync(

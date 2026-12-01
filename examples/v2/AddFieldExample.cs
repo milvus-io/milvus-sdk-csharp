@@ -153,7 +153,7 @@ public static class AddFieldExample
         {
             CollectionName = collectionName,
             Field = FieldSchema.CreateSparseFloatVector("sparse"),
-            Function = FunctionSchema.CreateBm25("bm25", "text", "sparse"),
+            Function = new Function("bm25", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" }),
             IndexParam = new IndexParam("sparse", "sparse_idx", IndexType.SparseInvertedIndex, MetricType.Bm25)
         });
         await DescribeCollectionAsync(client, collectionName);

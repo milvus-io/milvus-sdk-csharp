@@ -186,7 +186,7 @@ public abstract class FunctionReranker<T> : IReranker
     public FunctionScore? ToFunctionScore()
     {
         var score = new FunctionScore();
-        var function = new FunctionSchema(_name, Type, InputFieldNames, Array.Empty<string>())
+        var function = new Function(_name, Type, InputFieldNames, Array.Empty<string>())
         {
             // The server dispatches the rerank strategy from the "reranker" function param; without it the
             // proxy fails with "reranker name not specified" (mirrors the C++ Function::SetFunctionType).

@@ -41,7 +41,7 @@ public static class HighlighterExample
         schema.Fields.Add(FieldSchema.CreateVarchar("title", maxLength: 256));
         schema.Fields.Add(FieldSchema.CreateVarchar("text", maxLength: 65535, enableAnalyzer: true, enableMatch: true));
         schema.Fields.Add(new FieldSchema("sparse", DataType.SparseFloatVector));
-        schema.Functions.Add(FunctionSchema.CreateBm25("function_bm25", "text", "sparse"));
+        schema.Functions.Add(new Function("function_bm25", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" }));
 
         await client.CreateCollectionAsync(new CreateCollectionReq
         {

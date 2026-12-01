@@ -203,7 +203,7 @@ public class CollectionReqTests
         var request = new AddCollectionFunctionReq
         {
             CollectionName = "book",
-            Function = FunctionSchema.CreateBm25("bm25_fn", "text", "sparse", "bm25 scoring")
+            Function = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" }, description: "bm25 scoring")
         };
 
         Grpc.AddCollectionFunctionRequest grpc = request.ToGrpcAddCollectionFunctionRequest(42);
@@ -223,7 +223,7 @@ public class CollectionReqTests
         var request = new AddCollectionFunctionReq
         {
             CollectionName = " ",
-            Function = FunctionSchema.CreateBm25("bm25_fn", "text", "sparse")
+            Function = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" })
         };
 
         Assert.Throws<ArgumentException>(() => request.ToGrpcAddCollectionFunctionRequest(42));
@@ -237,7 +237,7 @@ public class CollectionReqTests
         {
             CollectionName = "book",
             FunctionName = "bm25_fn",
-            Function = FunctionSchema.CreateBm25("bm25_fn", "text", "sparse")
+            Function = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" })
         };
 
         Grpc.AlterCollectionFunctionRequest grpc = request.ToGrpcAlterCollectionFunctionRequest(42);
@@ -258,7 +258,7 @@ public class CollectionReqTests
         {
             CollectionName = "book",
             FunctionName = " ",
-            Function = FunctionSchema.CreateBm25("bm25_fn", "text", "sparse")
+            Function = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" })
         };
 
         Assert.Throws<ArgumentException>(() => request.ToGrpcAlterCollectionFunctionRequest(42));
@@ -643,7 +643,7 @@ public class CollectionReqTests
         {
             CollectionName = "book",
             Field = FieldSchema.CreateSparseFloatVector("sparse"),
-            Function = FunctionSchema.CreateBm25("bm25_fn", "text", "sparse", "bm25 scoring"),
+            Function = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" }, description: "bm25 scoring"),
             IndexParam = index
         };
 
@@ -677,8 +677,7 @@ public class CollectionReqTests
         {
             CollectionName = "book",
             Field = new FieldSchema("minhash_vec", DataType.BinaryVector) { Dimension = 512 },
-            Function = new FunctionSchema("minhash_fn", FunctionType.MinHash,
-                new[] { "text" }, new[] { "minhash_vec" }),
+            Function = new Function("minhash_fn", FunctionType.MinHash, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "minhash_vec" }),
             IndexParam = index
         };
 
@@ -705,7 +704,7 @@ public class CollectionReqTests
         {
             CollectionName = "book",
             Field = FieldSchema.CreateSparseFloatVector("sparse"),
-            Function = FunctionSchema.CreateBm25("bm25_fn", "text", "sparse"),
+            Function = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" }),
             IndexParam = index
         };
 
@@ -729,7 +728,7 @@ public class CollectionReqTests
         {
             CollectionName = "book",
             Field = FieldSchema.CreateSparseFloatVector("sparse"),
-            Function = FunctionSchema.CreateBm25("bm25_fn", "text", "sparse"),
+            Function = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" }),
             IndexParam = index
         };
 
@@ -746,8 +745,7 @@ public class CollectionReqTests
         {
             CollectionName = "book",
             Field = FieldSchema.CreateSparseFloatVector("sparse"),
-            Function = new FunctionSchema("embed_fn", FunctionType.TextEmbedding,
-                new[] { "text" }, new[] { "sparse" }),
+            Function = new Function("embed_fn", FunctionType.TextEmbedding, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" }),
             IndexParam = new IndexParam("sparse", null, IndexType.SparseInvertedIndex, MetricType.Bm25)
         };
 
@@ -762,7 +760,7 @@ public class CollectionReqTests
         {
             CollectionName = "book",
             Field = FieldSchema.CreateFloatVector("dense", 4),
-            Function = FunctionSchema.CreateBm25("bm25_fn", "text", "dense"),
+            Function = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "dense" }),
             IndexParam = new IndexParam("dense", null, IndexType.Flat, MetricType.Cosine)
         };
 
@@ -777,7 +775,7 @@ public class CollectionReqTests
         {
             CollectionName = "book",
             Field = FieldSchema.CreateSparseFloatVector("sparse"),
-            Function = FunctionSchema.CreateBm25("bm25_fn", "text", "sparse"),
+            Function = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" }),
             IndexParam = new IndexParam("sparse")
         };
 
@@ -791,7 +789,7 @@ public class CollectionReqTests
         {
             CollectionName = "book",
             Field = FieldSchema.CreateSparseFloatVector("sparse"),
-            Function = FunctionSchema.CreateBm25("bm25_fn", "text", "sparse"),
+            Function = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" }),
             IndexParam = new IndexParam("other", null, IndexType.SparseInvertedIndex, MetricType.Bm25)
         };
 
@@ -805,7 +803,7 @@ public class CollectionReqTests
         {
             CollectionName = "book",
             Field = FieldSchema.CreateSparseFloatVector("sparse"),
-            Function = FunctionSchema.CreateBm25("bm25_fn", "text", "sparse"),
+            Function = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" }),
             IndexParam = null!
         };
         Assert.Throws<ArgumentNullException>(() => request.ToGrpcAlterCollectionSchemaRequest());
@@ -821,7 +819,7 @@ public class CollectionReqTests
         {
             CollectionName = "book",
             Field = outputField,
-            Function = FunctionSchema.CreateBm25("bm25_fn", "text", "sparse"),
+            Function = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "sparse" }),
             IndexParam = new IndexParam("sparse", null, IndexType.SparseInvertedIndex, MetricType.Bm25)
         };
 
@@ -838,7 +836,7 @@ public class CollectionReqTests
         {
             CollectionName = "book",
             Field = FieldSchema.CreateSparseFloatVector("sparse"),
-            Function = FunctionSchema.CreateBm25("bm25_fn", "text", "other_out"),
+            Function = new Function("bm25_fn", FunctionType.Bm25, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "other_out" }),
             IndexParam = new IndexParam("sparse", null, IndexType.SparseInvertedIndex, MetricType.Bm25)
         };
 
@@ -855,8 +853,7 @@ public class CollectionReqTests
         {
             CollectionName = "book",
             Field = new FieldSchema("minhash_vec", DataType.BinaryVector) { Dimension = 12 },
-            Function = new FunctionSchema("minhash_fn", FunctionType.MinHash,
-                new[] { "text" }, new[] { "minhash_vec" }),
+            Function = new Function("minhash_fn", FunctionType.MinHash, inputFieldNames: new[] { "text" }, outputFieldNames: new[] { "minhash_vec" }),
             IndexParam = new IndexParam("minhash_vec", null, IndexType.MinHashLsh, MetricType.MhJaccard)
         };
 
