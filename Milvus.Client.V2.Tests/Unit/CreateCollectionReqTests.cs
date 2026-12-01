@@ -93,6 +93,31 @@ public class CreateCollectionReqTests
     }
 
     [Fact]
+    public void ToGrpc_forwards_query_mode_large_topk_property()
+    {
+        // Enable Large TopK at creation time via the query_mode=large_topk collection property.
+        var request = new CreateCollectionReq
+        {
+            CollectionName = "book",
+            Schema = new CollectionSchema
+            {
+                Fields =
+                {
+                    new FieldSchema("id", DataType.Int64, isPrimaryKey: true),
+                    FieldSchema.CreateFloatVector("embedding", dimension: 4)
+                }
+            }
+        };
+        request.Properties["query_mode"] = "large_topk";
+
+        Grpc.CreateCollectionRequest grpc = request.ToGrpcCreateCollectionRequest();
+
+        Grpc.KeyValuePair property = Assert.Single(grpc.Properties);
+        Assert.Equal("query_mode", property.Key);
+        Assert.Equal("large_topk", property.Value);
+    }
+
+    [Fact]
     public void ToGrpc_throws_when_collection_name_blank()
     {
         var request = new CreateCollectionReq

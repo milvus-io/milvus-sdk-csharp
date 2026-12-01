@@ -80,9 +80,11 @@ public sealed class SearchIteratorReq
     public MetricType MetricType { get; set; }
 
     /// <summary>
-    /// The maximum total number of rows to return. <c>0</c> or <c>int.MaxValue</c> means no limit.
+    /// The maximum total number of rows to return. Defaults to <c>-1</c> (no limit), matching the
+    /// Java <c>UNLIMITED</c> sentinel; a negative value or <c>int.MaxValue</c> means no limit and <c>0</c>
+    /// yields no rows, matching the C++/Rust/Java iterators.
     /// </summary>
-    public int Limit { get; set; }
+    public int Limit { get; set; } = -1;
 
     /// <summary>
     /// The optional search parameters.
@@ -184,10 +186,8 @@ public sealed class SearchIteratorReq
             throw new ArgumentOutOfRangeException(nameof(BatchSize), BatchSize, "Batch size must be between 1 and 16384");
         }
 
-        if (Limit < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(Limit), Limit, "Limit must be non-negative.");
-        }
+        // Limit passes through without client-side validation: a negative value (or int.MaxValue) means no
+        // limit and 0 means no rows, matching the C++/Rust/Java iterators.
 
         if (Parameters?.Offset is not null and not 0)
         {

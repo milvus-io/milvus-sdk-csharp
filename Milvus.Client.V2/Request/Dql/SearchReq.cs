@@ -10,9 +10,11 @@ namespace Milvus.Client.V2.Requests.Dql;
 /// Exactly one query-target source must be set: <see cref="Vectors" />, <see cref="SparseVectors" />,
 /// <see cref="Float16Vectors" />, <see cref="BFloat16Vectors" />, <see cref="BinaryVectors" />,
 /// <see cref="Int8Vectors" />, <see cref="Texts" /> or <see cref="Ids" />. The search limit
-/// (<see cref="Limit" />, a.k.a. top-K) and an optional <see cref="SearchParameters.Offset" /> must keep their
-/// sum in [1, 16384]. When <see cref="SearchParameters.ConsistencyLevel" /> is unset, the search falls back
-/// to the collection's configured level.
+/// (<see cref="Limit" />, a.k.a. top-K) and an optional <see cref="SearchParameters.Offset" /> are passed
+/// through without a client-side cap; the server enforces the topK and offset+limit bounds itself (16,384 by
+/// default, 1,000,000 for collections with <c>query_mode=large_topk</c>). When
+/// <see cref="SearchParameters.ConsistencyLevel" /> is unset, the search falls back to the collection's
+/// configured level.
 /// </remarks>
 public sealed class SearchReq
 {

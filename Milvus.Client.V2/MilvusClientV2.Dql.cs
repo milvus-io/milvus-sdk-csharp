@@ -472,7 +472,22 @@ public sealed partial class MilvusClientV2
         // otherwise the boundary entity's remaining matched elements would be silently skipped).
         bool isElementFilter = userExpression?.IndexOf("element_filter", StringComparison.OrdinalIgnoreCase) >= 0 == true
             || resumeCursor?.LastElementOffset is not null;
-        int userLimit = request.Parameters?.Limit ?? int.MaxValue;
+
+        // Limit semantics matching the C++/Rust/Java query iterators: an unset or negative Limit (or
+        // int.MaxValue) means no limit, while Limit == 0 yields zero rows. Map 0 to 0 and short-circuit below
+        // so no paging query call is made for a zero-row iterator.
+        int userLimit = request.Parameters?.Limit switch
+        {
+            null => int.MaxValue,
+            > 0 and not int.MaxValue => request.Parameters.Limit!.Value,
+            < 0 or int.MaxValue => int.MaxValue,
+            _ => 0
+        };
+
+        if (userLimit == 0)
+        {
+            yield break;
+        }
 
         // The element-offset column appended to element-filter pages, using the same "offset" column name as
         // the PyMilvus and Java SDKs. The final name is chosen at expansion time from the actually returned
@@ -1000,7 +1015,14 @@ public sealed partial class MilvusClientV2
 
         long collectionId = description.CollectionId;
 
-        int remaining = request.Limit is > 0 and not int.MaxValue ? request.Limit : int.MaxValue;
+        // Limit semantics matching the C++/Rust/Java iterators: a negative Limit (or int.MaxValue) means no
+        // limit, while Limit == 0 yields zero rows (the paging loop below does not run).
+        int remaining = request.Limit switch
+        {
+            > 0 and not int.MaxValue => request.Limit,
+            < 0 or int.MaxValue => int.MaxValue,
+            _ => 0
+        };
 
         // MetricType is validated non-default by SearchIteratorReq.Validate (C++ CheckInput rejects
         // MetricType::DEFAULT).
@@ -1519,18 +1541,16 @@ public sealed partial class MilvusClientV2
                 "Exactly one of Vectors, SparseVectors, Float16Vectors, BFloat16Vectors, BinaryVectors, Int8Vectors, Texts or EmbeddingLists must be provided (or Ids for a primary-key search).");
         }
 
+        // Lower-bound guards matching the Java/C++/Rust/Python SDKs (which all keep limit > 0 / offset >= 0
+        // and only drop the upper topK cap and the offset+limit window check): reject a non-positive limit and
+        // a negative offset up front. The server enforces the topK and offset+limit bounds itself (16,384 by
+        // default, 1,000,000 for query_mode=large_topk collections).
         Verify.GreaterThan(request.Limit, 0);
 
-        // When an Offset is set, its sum with the limit must stay in [1, 16384] (the server bound), matching
-        // the query path; fail fast instead of letting the server reject or silently truncate.
-        if (request.Parameters?.Offset is not null)
+        if (request.Parameters?.Offset is < 0)
         {
-            long total = request.Limit + request.Parameters.Offset.Value;
-            if (total < 1 || total > 16384)
-            {
-                throw new ArgumentException(
-                    $"The sum of Limit and Offset ({total}) must be between 1 and 16384.");
-            }
+            throw new ArgumentOutOfRangeException(nameof(request), request.Parameters.Offset,
+                "Offset must be non-negative.");
         }
 
         request.Parameters?.Validate();
@@ -1880,8 +1900,6 @@ public sealed partial class MilvusClientV2
             throw new ArgumentException(
                 "Exactly one of Vectors, SparseVectors, Float16Vectors, BFloat16Vectors, BinaryVectors, Int8Vectors or Texts must be provided for each sub-request.");
         }
-
-        Verify.GreaterThan(subRequest.Limit, 0);
 
         var request = new Grpc.SearchRequest
         {

@@ -304,27 +304,19 @@ public sealed class AnnSearchReq
                 "Exactly one of Vectors, SparseVectors, Float16Vectors, BFloat16Vectors, BinaryVectors, Int8Vectors, Texts or EmbeddingLists must be provided for each sub-request.");
         }
 
-        if (Limit < 1 || Limit > 16384)
+        // Lower-bound guards matching the Java/C++/Rust/Python SDKs (which all keep limit > 0 / offset >= 0
+        // and only drop the upper topK cap and the offset+limit window check): reject a non-positive limit and
+        // a negative offset up front. Each leg is emitted as a full SearchRequest with topk + offset, and the
+        // server enforces the topK and offset+limit bounds itself (16,384 by default, 1,000,000 for
+        // query_mode=large_topk collections).
+        if (Limit < 1)
         {
-            throw new ArgumentOutOfRangeException(nameof(Limit), Limit, "Limit must be between 1 and 16384");
+            throw new ArgumentOutOfRangeException(nameof(Limit), Limit, "Limit must be at least 1");
         }
 
         if (Offset is < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(Offset), Offset, "Offset must be non-negative.");
-        }
-
-        // Each leg is emitted as a full SearchRequest with topk + offset; the proxy's window check requires
-        // their sum in [1, 16384], matching the plain-search and hybrid top-level paths. Fail fast here
-        // instead of letting the server reject it.
-        if (Offset is { } offset)
-        {
-            long total = Limit + offset;
-            if (total < 1 || total > 16384)
-            {
-                throw new ArgumentException(
-                    $"The sum of Limit and Offset ({total}) must be between 1 and 16384.");
-            }
         }
     }
 }

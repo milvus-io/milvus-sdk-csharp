@@ -45,7 +45,8 @@ public sealed class CreateCollectionReq
     public int ShardsNum { get; set; } = 1;
 
     /// <summary>
-    /// Collection-level properties (e.g. TTL, consistency override, timezone, warmup), applied at creation time.
+    /// Collection-level properties (e.g. TTL, consistency override, timezone, warmup, or
+    /// <c>query_mode=large_topk</c> for Large TopK collections), applied at creation time.
     /// </summary>
     public IDictionary<string, string> Properties { get; } = new Dictionary<string, string>();
 
