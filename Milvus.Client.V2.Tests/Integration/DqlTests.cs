@@ -733,6 +733,34 @@ public class DqlTests
     }
 
     [Fact]
+    public async Task Get_forwards_extra_parameters()
+    {
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+
+        SchemaCache.Instance.Clear();
+        server.Service.DescribeSchema = BuildSchema();
+
+        await client.GetAsync(
+            new GetReq
+            {
+                CollectionName = "coll",
+                Ids = new object[] { 1L, 2L },
+                ExtraParameters =
+                {
+                    ["timezone"] = "America/Chicago",
+                    ["ignore_growing"] = "true"
+                }
+            },
+            TestContext.Current.CancellationToken);
+
+        var grpcRequest = Assert.IsType<Milvus.Client.Grpc.QueryRequest>(server.Service.Requests["Query"]);
+        var queryParams = grpcRequest.QueryParams.ToDictionary(p => p.Key, p => p.Value);
+        Assert.Equal("America/Chicago", queryParams["timezone"]);
+        Assert.Equal("true", queryParams["ignore_growing"]);
+    }
+
+    [Fact]
     public async Task Get_empty_ids_short_circuits_without_rpc()
     {
         using var server = new MockMilvusServer();

@@ -59,6 +59,14 @@ public sealed class GetReq
     /// </summary>
     public IReadOnlyList<string>? OutputFields { get; set; }
 
+    /// <summary>
+    /// Additional query parameters passed through to the underlying query request, such as
+    /// <c>timezone</c>, <c>time_fields</c>, <c>offset</c>, <c>limit</c>, <c>ignore_growing</c> and
+    /// <c>order_by_fields</c>. Mirrors the Java/C++ SDKs, which forward a query-params map (or
+    /// <c>AddExtraParam</c>) on Get.
+    /// </summary>
+    public IDictionary<string, string> ExtraParameters { get; } = new Dictionary<string, string>();
+
     internal Grpc.QueryRequest ToGrpcQueryRequest(string primaryKeyField)
     {
         Verify.NotNullOrWhiteSpace(CollectionName);
@@ -104,6 +112,11 @@ public sealed class GetReq
         if (ConsistencyLevel is { } consistencyLevel)
         {
             request.ConsistencyLevel = (Grpc.ConsistencyLevel)(int)consistencyLevel;
+        }
+
+        foreach (KeyValuePair<string, string> parameter in ExtraParameters)
+        {
+            request.QueryParams.Add(new Grpc.KeyValuePair { Key = parameter.Key, Value = parameter.Value });
         }
 
         request.DbName = DatabaseName ?? "";
