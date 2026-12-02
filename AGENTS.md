@@ -157,6 +157,10 @@ dotnet test Milvus.Client.V2.Tests                                  # all three 
 
 ## Git / PR conventions
 
+- `CHANGELOG.md` is the user-visible release-notes source of truth. **Only modify it in a release-preparation
+  PR** (bump `Version.props` to `X.Y.Z-beta.1` and add the dated `X.Y.Z` entry); feature, bug-fix, and
+  refactor PRs must not edit it. Release-note-worthy changes are recorded when the next release is prepared,
+  not in the feature PR itself.
 - The PR branch must contain exactly one commit; the commit message must carry a `Signed-off-by` trailer
   (DCO check). Squash new work into the single PR commit and force-push with
   `git commit --amend -s --no-edit` / `git push --force-with-lease`.
