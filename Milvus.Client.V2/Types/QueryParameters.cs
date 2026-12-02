@@ -11,14 +11,16 @@ public sealed class QueryParameters
     internal List<string>? PartitionNamesInternal { get; private set; }
 
     /// <summary>
-    /// The maximum number of rows to return. If set, the sum of this parameter and <see cref="Offset" /> must be
-    /// between 1 and 16384.
+    /// The maximum number of rows to return. For a one-shot query this must be positive (the server enforces
+    /// the offset+limit bound itself: 16,384 by default, 1,000,000 for collections with
+    /// <c>query_mode=large_topk</c>). A query iterator instead accepts <c>0</c> (no rows) and a negative
+    /// value (no limit), matching the C++/Rust/Java iterators.
     /// </summary>
     public int? Limit { get; set; }
 
     /// <summary>
-    /// Number of rows to skip. If set, the sum of this parameter and <see cref="Limit" /> must be between 1 and
-    /// 16384.
+    /// Number of rows to skip. Must be non-negative for a one-shot query; the server enforces the offset+limit
+    /// bound itself (16,384 by default, 1,000,000 for collections with <c>query_mode=large_topk</c>).
     /// </summary>
     public int? Offset { get; set; }
 

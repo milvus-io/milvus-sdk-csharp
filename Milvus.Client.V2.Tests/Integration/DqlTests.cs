@@ -37,6 +37,60 @@ public class DqlTests
     }
 
     [Fact]
+    public async Task Search_forwards_large_topk_limit()
+    {
+        // query_mode=large_topk collections allow a top-K beyond the default 16384 (up to 1,000,000); the SDK
+        // must not cap it client-side.
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+
+        await client.SearchAsync(
+            new SearchReq
+            {
+                CollectionName = "coll",
+                VectorFieldName = "embedding",
+                Vectors = new[] { new ReadOnlyMemory<float>(new[] { 1f, 2f, 3f, 4f }) },
+                MetricType = MetricType.L2,
+                Limit = 500000
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(500000, server.Service.LastSearchTopK);
+    }
+
+    [Fact]
+    public async Task Search_rejects_non_positive_limit_and_negative_offset()
+    {
+        // The large-topk upper cap is removed, but the lower-bound guards kept by the Java/C++/Rust/Python
+        // SDKs remain (limit > 0, offset >= 0).
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.SearchAsync(
+            new SearchReq
+            {
+                CollectionName = "coll",
+                VectorFieldName = "embedding",
+                Vectors = new[] { new ReadOnlyMemory<float>(new[] { 1f, 2f, 3f, 4f }) },
+                MetricType = MetricType.L2,
+                Limit = 0
+            },
+            TestContext.Current.CancellationToken));
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.SearchAsync(
+            new SearchReq
+            {
+                CollectionName = "coll",
+                VectorFieldName = "embedding",
+                Vectors = new[] { new ReadOnlyMemory<float>(new[] { 1f, 2f, 3f, 4f }) },
+                MetricType = MetricType.L2,
+                Limit = 10,
+                Parameters = new SearchParameters { Offset = -1 }
+            },
+            TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task Search_forwards_request_level_database_name()
     {
         using var server = new MockMilvusServer();
@@ -534,24 +588,27 @@ public class DqlTests
     }
 
     [Fact]
-    public async Task Search_rejects_offset_plus_limit_out_of_range()
+    public async Task Search_forwards_large_topk_limit_with_offset()
     {
+        // No client-side topK/offset+limit cap (mirroring the sibling SDKs); the server enforces the bound.
         using var server = new MockMilvusServer();
         using MilvusClientV2 client = server.CreateClient();
 
-        var request = new SearchReq
-        {
-            CollectionName = "coll",
-            VectorFieldName = "embedding",
-            Vectors = new[] { new ReadOnlyMemory<float>(new[] { 1f, 2f, 3f, 4f }) },
-            MetricType = MetricType.L2,
-            Limit = 2,
-            Parameters = new SearchParameters { Offset = 20000 }
-        };
+        await client.SearchAsync(
+            new SearchReq
+            {
+                CollectionName = "coll",
+                VectorFieldName = "embedding",
+                Vectors = new[] { new ReadOnlyMemory<float>(new[] { 1f, 2f, 3f, 4f }) },
+                MetricType = MetricType.L2,
+                Limit = 2,
+                Parameters = new SearchParameters { Offset = 1000000 }
+            },
+            TestContext.Current.CancellationToken);
 
-        ArgumentException ex = await Assert.ThrowsAsync<ArgumentException>(() =>
-            client.SearchAsync(request, TestContext.Current.CancellationToken));
-        Assert.Contains("sum of Limit and Offset", ex.Message);
+        Assert.Equal(2, server.Service.LastSearchTopK);
+        Grpc.SearchRequest request = Assert.IsType<Grpc.SearchRequest>(server.Service.Requests["Search"]);
+        Assert.Contains(request.SearchParams, p => p.Key == "offset" && p.Value == "1000000");
     }
 
     [Fact]
@@ -572,6 +629,48 @@ public class DqlTests
         Assert.Equal("coll", server.Service.LastQueriedCollection);
         Assert.Equal("id in [1, 2]", server.Service.LastQueryExpression);
         Assert.Single(response.FieldsData);
+    }
+
+    [Fact]
+    public async Task Query_forwards_large_topk_limit()
+    {
+        // query_mode=large_topk collections allow a limit beyond the default 16384 (up to 1,000,000); the SDK
+        // must not cap it client-side.
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+
+        await client.QueryAsync(
+            new QueryReq
+            {
+                CollectionName = "coll",
+                Expression = "id in [1, 2]",
+                Parameters = new QueryParameters { Limit = 500000 }
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.Contains(server.Service.LastQueryLimit, limit => limit == "500000");
+    }
+
+    [Fact]
+    public async Task Query_forwards_offset_without_limit()
+    {
+        // An offset with no limit is not rejected client-side (parity with the sibling SDKs); it is forwarded
+        // and the server silently ignores it.
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+
+        await client.QueryAsync(
+            new QueryReq
+            {
+                CollectionName = "coll",
+                Expression = "id > 0",
+                Parameters = new QueryParameters { Offset = 5 }
+            },
+            TestContext.Current.CancellationToken);
+
+        Grpc.QueryRequest request = Assert.IsType<Grpc.QueryRequest>(server.Service.Requests["Query"]);
+        Assert.Contains(request.QueryParams, p => p.Key == "offset" && p.Value == "5");
+        Assert.DoesNotContain(request.QueryParams, p => p.Key == "limit");
     }
 
     [Fact]
@@ -1228,6 +1327,39 @@ public class DqlTests
     }
 
     [Fact]
+    public async Task SearchIterator_zero_limit_yields_no_rows()
+    {
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+
+        SchemaCache.Instance.Clear();
+        server.Service.DescribeSchema = BuildIteratorSchema();
+        server.Service.SearchIteratorToken = "tok-1";
+
+        // Limit=0 yields zero rows and skips the paging search calls (a DescribeCollection RPC is still
+        // issued up front); matching the C++/Java/Rust iterators where 0 means no rows.
+        int pages = 0;
+        await foreach (SingleResult page in client
+            .SearchIteratorAsync(new SearchIteratorReq
+            {
+                CollectionName = "iter_coll",
+                VectorFieldName = "embedding",
+                Vectors = new[] { new ReadOnlyMemory<float>(new[] { 1f, 2f, 3f, 4f }) },
+                MetricType = MetricType.L2,
+                Limit = 0,
+                BatchSize = 1
+            })
+            .WithCancellation(TestContext.Current.CancellationToken))
+        {
+            pages++;
+        }
+
+        Assert.Equal(0, pages);
+        Assert.Empty(server.Service.SearchRequests);
+        Assert.True(server.Service.Requests.ContainsKey("DescribeCollection"));
+    }
+
+    [Fact]
     public async Task SearchIterator_applies_external_filter_per_page()
     {
         using var server = new MockMilvusServer();
@@ -1531,6 +1663,98 @@ public class DqlTests
 
         // A seek query plus one iterator page.
         Assert.Equal(2, server.Service.LastQueryCount);
+    }
+
+    [Fact]
+    public async Task QueryIterator_pages_with_negative_limit_as_unlimited()
+    {
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+
+        SchemaCache.Instance.Clear();
+        server.Service.DescribeSchema = BuildIteratorSchema();
+        server.Service.QueryIteratorTotalRows = 10;
+
+        // A negative Limit means no limit (matching the C++/Rust/Java iterators), normalized to int.MaxValue
+        // in the paging loop; the loop must cap pages at BatchSize and terminate once the server stops
+        // delivering rows (no overflow).
+        int batches = 0;
+        await foreach (IReadOnlyList<FieldData> batch in client
+            .QueryIteratorAsync(new QueryIteratorReq
+            {
+                CollectionName = "iter_coll",
+                BatchSize = 3,
+                Parameters = new QueryParameters { Limit = -1 }
+            })
+            .WithCancellation(TestContext.Current.CancellationToken))
+        {
+            batches++;
+            Assert.NotNull(batch);
+        }
+
+        // 10 rows at BatchSize 3 => 3 + 3 + 3 + 1 = 4 pages, then the loop ends.
+        Assert.Equal(4, batches);
+    }
+
+    [Fact]
+    public async Task QueryIterator_zero_limit_yields_no_rows()
+    {
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+
+        SchemaCache.Instance.Clear();
+        server.Service.DescribeSchema = BuildIteratorSchema();
+        server.Service.QueryIteratorTotalRows = 10;
+
+        // Limit=0 yields zero rows and skips the paging query calls (a DescribeCollection RPC is still
+        // issued up front); matching the C++/Java/Rust iterators where 0 means no rows and only a negative
+        // limit is unlimited.
+        int batches = 0;
+        await foreach (IReadOnlyList<FieldData> batch in client
+            .QueryIteratorAsync(new QueryIteratorReq
+            {
+                CollectionName = "iter_coll",
+                BatchSize = 3,
+                Parameters = new QueryParameters { Limit = 0 }
+            })
+            .WithCancellation(TestContext.Current.CancellationToken))
+        {
+            batches++;
+            Assert.NotNull(batch);
+        }
+
+        Assert.Equal(0, batches);
+        Assert.Empty(server.Service.QueryRequests);
+    }
+
+    [Fact]
+    public async Task QueryIterator_treats_negative_offset_as_zero()
+    {
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+
+        SchemaCache.Instance.Clear();
+        server.Service.DescribeSchema = BuildIteratorSchema();
+        server.Service.QueryIteratorTotalRows = 10;
+
+        // A negative Offset is treated as zero (no seek), matching the Rust SDK's clamp; Limit 3 yields one
+        // page with no preceding seek query.
+        int batches = 0;
+        await foreach (IReadOnlyList<FieldData> batch in client
+            .QueryIteratorAsync(new QueryIteratorReq
+            {
+                CollectionName = "iter_coll",
+                BatchSize = 3,
+                Parameters = new QueryParameters { Offset = -1, Limit = 3 }
+            })
+            .WithCancellation(TestContext.Current.CancellationToken))
+        {
+            batches++;
+            Assert.NotNull(batch);
+        }
+
+        Assert.Equal(1, batches);
+        Assert.Equal(1, server.Service.LastQueryCount);
     }
 
     [Fact]

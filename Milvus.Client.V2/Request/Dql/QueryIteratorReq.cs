@@ -68,23 +68,12 @@ public sealed class QueryIteratorReq
             throw new ArgumentOutOfRangeException(nameof(BatchSize), BatchSize, "Batch size must be between 1 and 16384");
         }
 
-        if (Parameters?.Offset is < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(Parameters), Parameters.Offset,
-                "Offset must be non-negative.");
-        }
-
-        if (Parameters?.Limit is < 1)
-        {
-            throw new ArgumentOutOfRangeException(nameof(Parameters), Parameters.Limit,
-                "Limit must be at least 1.");
-        }
-
-        // Unlike a one-shot QueryReq/SearchReq (where the server bound on offset+limit is 16384), the query
-        // iterator seeks an arbitrary offset by paging through primary-key-cursor batches (see the C++
-        // QueryIteratorImpl::seek comment: "offset value could be larger than 16384, this method might call
-        // query multiple times"), so a large Offset and/or Limit is valid and must not be rejected here. The
-        // per-request limit is always capped at the batch size, so the server never sees an oversized query.
+        // Offset/Limit pass through without any client-side limit validation, matching the Java/C++/Rust/Python
+        // SDKs. The query iterator seeks an arbitrary offset by paging through primary-key-cursor batches (see
+        // the C++ QueryIteratorImpl::seek comment: "offset value could be larger than 16384, this method might
+        // call query multiple times"), so a large Offset and/or Limit is valid; a negative Limit means no limit
+        // and Limit == 0 yields no rows (matching the sibling iterators). A negative Offset is treated as zero.
+        // The per-request limit is always capped at the batch size, so the server never sees an oversized query.
 
         // The iterator pages by a primary-key cursor (`pk > lastPk`), which assumes primary-key-ordered,
         // non-grouped output; arbitrary ordering/grouping would silently produce inconsistent pages. Reject

@@ -91,39 +91,23 @@ public sealed class QueryReq
             }
         }
 
-        // When either Limit or Offset is set, their sum must be in [1, 16384] (the server bound), matching the
-        // search path; a type-valid 0/negative limit would otherwise make the server treat the query as
-        // unlimited. When both are unset the server applies its own default.
+        // Lower-bound guards matching the Java/C++/Rust/Python SDKs (which all keep limit > 0 / offset >= 0
+        // and only drop the upper topK cap and the offset+limit window check): reject a non-positive limit and
+        // a negative offset up front. An offset with no limit is not rejected (Java forwards it too) and the
+        // server simply does not parse it. The server enforces the limit and offset+limit bounds itself
+        // (16,384 by default, 1,000,000 for query_mode=large_topk collections).
         if (Parameters is not null)
         {
             if (Parameters.Limit is < 1)
             {
                 throw new ArgumentOutOfRangeException(null, Parameters.Limit,
-                    "Limit must be at least 1 (a 0/negative limit makes the server treat the query as unlimited).");
+                    "Limit must be at least 1 (the server rejects a 0/negative limit).");
             }
 
             if (Parameters.Offset is < 0)
             {
                 throw new ArgumentOutOfRangeException(null, Parameters.Offset,
                     "Offset must be non-negative.");
-            }
-
-            // The 2.6 proxy parses offset only when a limit is provided (parseQueryParams checks
-            // isLimitProvided), so an offset without a limit would be silently ignored; reject it up front.
-            if (Parameters.Offset is not null && Parameters.Limit is null)
-            {
-                throw new ArgumentException(
-                    "Offset requires Limit to be set; the server ignores an offset with no limit.");
-            }
-
-            if (Parameters.Limit is not null || Parameters.Offset is not null)
-            {
-                long total = (Parameters.Limit ?? 0) + (Parameters.Offset ?? 0);
-                if (total < 1 || total > 16384)
-                {
-                    throw new ArgumentException(
-                        $"The sum of Limit and Offset ({total}) must be between 1 and 16384.");
-                }
             }
         }
 

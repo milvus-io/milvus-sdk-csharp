@@ -61,18 +61,6 @@ public class DqlReqTests
     }
 
     [Fact]
-    public void QueryIterator_rejects_negative_offset()
-    {
-        var request = new QueryIteratorReq
-        {
-            CollectionName = "book",
-            Parameters = new QueryParameters { Offset = -1 }
-        };
-
-        Assert.Throws<ArgumentOutOfRangeException>(() => request.Validate());
-    }
-
-    [Fact]
     public void QueryIterator_accepts_offset_and_limit_beyond_server_bound()
     {
         // Unlike a one-shot query/search, the iterator seeks an arbitrary offset by paging through
@@ -85,6 +73,29 @@ public class DqlReqTests
         };
 
         request.Validate(); // should not throw
+    }
+
+    [Fact]
+    public void QueryIterator_passes_negative_and_zero_limit_through()
+    {
+        // No client-side limit/offset validation (a non-positive Limit means no limit, a negative Offset is
+        // treated as zero), matching the Java/C++/Rust/Python query iterators.
+        foreach (int limit in new[] { -1, 0 })
+        {
+            var request = new QueryIteratorReq
+            {
+                CollectionName = "book",
+                Parameters = new QueryParameters { Limit = limit }
+            };
+            request.Validate(); // should not throw
+        }
+
+        var negativeOffset = new QueryIteratorReq
+        {
+            CollectionName = "book",
+            Parameters = new QueryParameters { Offset = -1 }
+        };
+        negativeOffset.Validate(); // should not throw
     }
 
     [Fact]
@@ -103,30 +114,9 @@ public class DqlReqTests
     }
 
     [Fact]
-    public void QueryIterator_rejects_negative_limit()
+    public void SearchIterator_passes_negative_limit_through()
     {
-        var request = new QueryIteratorReq
-        {
-            CollectionName = "book",
-            Parameters = new QueryParameters { Limit = -1 }
-        };
-        Assert.Throws<ArgumentOutOfRangeException>(() => request.Validate());
-    }
-
-    [Fact]
-    public void QueryIterator_rejects_zero_limit()
-    {
-        var request = new QueryIteratorReq
-        {
-            CollectionName = "book",
-            Parameters = new QueryParameters { Limit = 0 }
-        };
-        Assert.Throws<ArgumentOutOfRangeException>(() => request.Validate());
-    }
-
-    [Fact]
-    public void SearchIterator_rejects_negative_limit()
-    {
+        // No client-side limit validation (a negative value means no limit), matching the sibling SDKs.
         var request = new SearchIteratorReq
         {
             CollectionName = "book",
@@ -135,7 +125,16 @@ public class DqlReqTests
             MetricType = MetricType.L2,
             Limit = -1
         };
-        Assert.Throws<ArgumentOutOfRangeException>(() => request.Validate());
+        request.Validate(); // should not throw
+    }
+
+    [Fact]
+    public void SearchIterator_defaults_to_unlimited_limit()
+    {
+        // The default Limit is -1 (a no-limit sentinel, matching Java's UNLIMITED), so an unset Limit keeps
+        // the historical "iterate all rows" behavior rather than flipping to zero rows.
+        var request = new SearchIteratorReq { CollectionName = "book" };
+        Assert.Equal(-1, request.Limit);
     }
 
     [Fact]
@@ -290,18 +289,114 @@ public class DqlReqTests
     }
 
     [Fact]
-    public void AnnSearchReq_rejects_limit_plus_offset_beyond_server_bound()
+    public void HybridSearch_accepts_large_topk_limit()
     {
+        // The large-topk upper cap is removed, but the lower-bound guard kept by the Java/C++/Rust/Python SDKs
+        // remains (limit > 0).
+        var request = new HybridSearchReq
+        {
+            CollectionName = "book",
+            SearchRequests = new[]
+            {
+                new AnnSearchReq
+                {
+                    VectorFieldName = "embedding",
+                    Vectors = new[] { new ReadOnlyMemory<float>(new[] { 0.1f, 0.2f }) },
+                    MetricType = MetricType.L2,
+                    Limit = 10
+                }
+            },
+            Limit = 500000,
+            Reranker = new WeightedReranker(1.0f)
+        };
+
+        request.Validate(); // should not throw
+    }
+
+    [Fact]
+    public void HybridSearch_rejects_non_positive_limit_and_negative_offset()
+    {
+        foreach (int limit in new[] { 0, -1 })
+        {
+            var request = new HybridSearchReq
+            {
+                CollectionName = "book",
+                SearchRequests = new[]
+                {
+                    new AnnSearchReq
+                    {
+                        VectorFieldName = "embedding",
+                        Vectors = new[] { new ReadOnlyMemory<float>(new[] { 0.1f, 0.2f }) },
+                        MetricType = MetricType.L2,
+                        Limit = 10
+                    }
+                },
+                Limit = limit,
+                Reranker = new WeightedReranker(1.0f)
+            };
+            Assert.Throws<ArgumentOutOfRangeException>(() => request.Validate());
+        }
+
+        var negativeOffset = new HybridSearchReq
+        {
+            CollectionName = "book",
+            SearchRequests = new[]
+            {
+                new AnnSearchReq
+                {
+                    VectorFieldName = "embedding",
+                    Vectors = new[] { new ReadOnlyMemory<float>(new[] { 0.1f, 0.2f }) },
+                    MetricType = MetricType.L2,
+                    Limit = 10
+                }
+            },
+            Limit = 10,
+            Parameters = new SearchParameters { Offset = -1 },
+            Reranker = new WeightedReranker(1.0f)
+        };
+        Assert.Throws<ArgumentOutOfRangeException>(() => negativeOffset.Validate());
+    }
+
+    [Fact]
+    public void AnnSearchReq_accepts_large_topk_limit_with_offset()
+    {
+        // The large-topk upper cap is removed, but the lower-bound guards kept by the Java/C++/Rust/Python SDKs
+        // remain (limit > 0, offset >= 0).
         var request = new AnnSearchReq
         {
             VectorFieldName = "embedding",
             Vectors = new[] { new ReadOnlyMemory<float>(new[] { 0.1f, 0.2f }) },
             MetricType = MetricType.L2,
-            Limit = 16384,
-            Offset = 1
+            Limit = 500000,
+            Offset = 1000000
         };
+        request.Validate(); // should not throw
+    }
 
-        Assert.Throws<ArgumentException>(() => request.Validate());
+    [Fact]
+    public void AnnSearchReq_rejects_zero_or_negative_limit_and_negative_offset()
+    {
+        foreach (int limit in new[] { 0, -1 })
+        {
+            var request = new AnnSearchReq
+            {
+                VectorFieldName = "embedding",
+                Vectors = new[] { new ReadOnlyMemory<float>(new[] { 0.1f, 0.2f }) },
+                MetricType = MetricType.L2,
+                Limit = limit
+            };
+            Assert.Throws<ArgumentOutOfRangeException>(() => request.Validate());
+        }
+
+        var negativeOffset = new AnnSearchReq
+        {
+            VectorFieldName = "embedding",
+            Vectors = new[] { new ReadOnlyMemory<float>(new[] { 0.1f, 0.2f }) },
+            MetricType = MetricType.L2,
+            Limit = 1,
+            Offset = -1
+        };
+        Assert.Throws<ArgumentOutOfRangeException>(() => negativeOffset.Validate());
     }
 
     [Fact]
@@ -563,24 +658,41 @@ public class DqlReqTests
     }
 
     [Fact]
-    public void QueryReq_validates_limit_offset_range()
+    public void QueryReq_accepts_large_topk_limit_with_offset()
     {
-        // Limit=0 (or negative) would make the server treat the query as unlimited.
-        var zeroLimit = new QueryReq
+        // The large-topk upper cap is removed (no offset+limit window check), but the lower-bound guards
+        // kept by the Java/C++/Rust/Python SDKs remain (limit > 0, offset >= 0).
+        var request = new QueryReq
         {
             CollectionName = "book",
             Expression = "id > 0",
-            Parameters = new QueryParameters { Limit = 0 }
+            Parameters = new QueryParameters { Limit = 500000, Offset = 1000000 }
         };
-        Assert.Throws<ArgumentOutOfRangeException>(() => zeroLimit.ToGrpcQueryRequest());
+        Grpc.QueryRequest grpc = request.ToGrpcQueryRequest(); // should not throw
+        Assert.NotEmpty(grpc.QueryParams);
+    }
 
-        var tooLarge = new QueryReq
+    [Fact]
+    public void QueryReq_rejects_zero_or_negative_limit_and_negative_offset()
+    {
+        foreach (int limit in new[] { 0, -1 })
+        {
+            var request = new QueryReq
+            {
+                CollectionName = "book",
+                Expression = "id > 0",
+                Parameters = new QueryParameters { Limit = limit }
+            };
+            Assert.Throws<ArgumentOutOfRangeException>(() => request.ToGrpcQueryRequest());
+        }
+
+        var negativeOffset = new QueryReq
         {
             CollectionName = "book",
             Expression = "id > 0",
-            Parameters = new QueryParameters { Limit = 16384, Offset = 1 }
+            Parameters = new QueryParameters { Offset = -1 }
         };
-        Assert.Throws<ArgumentException>(() => tooLarge.ToGrpcQueryRequest());
+        Assert.Throws<ArgumentOutOfRangeException>(() => negativeOffset.ToGrpcQueryRequest());
     }
 
     [Fact]
@@ -589,6 +701,22 @@ public class DqlReqTests
         var request = new QueryReq { CollectionName = "book", Expression = "id > 0" };
         Grpc.QueryRequest grpc = request.ToGrpcQueryRequest();
         Assert.Empty(grpc.QueryParams);
+    }
+
+    [Fact]
+    public void QueryReq_passes_offset_without_limit_through()
+    {
+        // An offset with no limit is not rejected client-side (parity with the sibling SDKs); it is forwarded
+        // and the server silently ignores it (it only parses offset when a limit is present).
+        var request = new QueryReq
+        {
+            CollectionName = "book",
+            Expression = "id > 0",
+            Parameters = new QueryParameters { Offset = 5 }
+        };
+
+        Grpc.QueryRequest grpc = request.ToGrpcQueryRequest(); // should not throw
+        Assert.Contains(new Grpc.KeyValuePair { Key = "offset", Value = "5" }, grpc.QueryParams);
     }
 
     [Fact]

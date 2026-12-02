@@ -11,8 +11,9 @@ public sealed class SearchParameters
     internal List<string>? PartitionNamesInternal { get; private set; }
 
     /// <summary>
-    /// Number of entities to skip during the search. If set, the sum of this parameter and of the search
-    /// <c>limit</c> must be between 1 and 16384.
+    /// Number of entities to skip during the search. Must be non-negative; the server enforces the
+    /// offset+limit bound itself (16,384 by default, 1,000,000 for collections with
+    /// <c>query_mode=large_topk</c>).
     /// </summary>
     public int? Offset { get; set; }
 

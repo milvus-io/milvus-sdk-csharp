@@ -36,6 +36,33 @@ public class CollectionApiTests
     }
 
     [Fact]
+    public async Task CreateCollection_forwards_query_mode_large_topk_property()
+    {
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+
+        await client.CreateCollectionAsync(new CreateCollectionReq
+        {
+            CollectionName = "coll",
+            Schema = new CollectionSchema
+            {
+                Fields =
+                {
+                    new FieldSchema("id", DataType.Int64, isPrimaryKey: true),
+                    FieldSchema.CreateFloatVector("embedding", dimension: 4)
+                }
+            },
+            Properties = { ["query_mode"] = "large_topk" }
+        }, TestContext.Current.CancellationToken);
+
+        Grpc.CreateCollectionRequest create =
+            Assert.IsType<Grpc.CreateCollectionRequest>(server.Service.Requests["CreateCollection"]);
+        Grpc.KeyValuePair property = Assert.Single(create.Properties);
+        Assert.Equal("query_mode", property.Key);
+        Assert.Equal("large_topk", property.Value);
+    }
+
+    [Fact]
     public async Task CreateCollection_with_indexes_forwards_database_to_sub_requests()
     {
         using var server = new MockMilvusServer();

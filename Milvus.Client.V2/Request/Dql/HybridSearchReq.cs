@@ -66,28 +66,18 @@ public sealed class HybridSearchReq
         Verify.NotNullOrEmpty(SearchRequests);
         Verify.NotNull(Reranker);
 
-        if (Limit < 1 || Limit > 16384)
+        // Lower-bound guards matching the Java/C++/Rust/Python SDKs (which all keep limit > 0 / offset >= 0
+        // and only drop the upper topK cap and the offset+limit window check): reject a non-positive limit and
+        // a negative offset up front. The server enforces the topK and offset+limit bounds itself (16,384 by
+        // default, 1,000,000 for query_mode=large_topk collections).
+        if (Limit < 1)
         {
-            throw new ArgumentOutOfRangeException(nameof(Limit), Limit, "Limit must be between 1 and 16384");
+            throw new ArgumentOutOfRangeException(nameof(Limit), Limit, "Limit must be at least 1");
         }
 
-        // When an Offset is set, its sum with the limit must stay in [1, 16384] (the server bound), matching the
-        // query and plain-search paths; fail fast instead of letting the server reject or mishandle it. A
-        // negative offset is rejected explicitly (matching AnnSearchReq/QueryReq) since the sum check alone
-        // would let e.g. Limit=16384, Offset=-5 through.
-        if (Parameters?.Offset is not null)
+        if (Parameters?.Offset is < 0)
         {
-            if (Parameters.Offset.Value < 0)
-            {
-                throw new ArgumentOutOfRangeException(null, Parameters.Offset, "Offset must be non-negative.");
-            }
-
-            long total = Limit + Parameters.Offset.Value;
-            if (total < 1 || total > 16384)
-            {
-                throw new ArgumentException(
-                    $"The sum of Limit and Offset ({total}) must be between 1 and 16384.");
-            }
+            throw new ArgumentOutOfRangeException(null, Parameters.Offset, "Offset must be non-negative.");
         }
 
         if (Reranker is WeightedReranker weightedReranker && weightedReranker.Weights.Count != SearchRequests.Count)
