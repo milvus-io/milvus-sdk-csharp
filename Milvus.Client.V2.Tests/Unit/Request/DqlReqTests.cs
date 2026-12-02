@@ -658,6 +658,37 @@ public class DqlReqTests
     }
 
     [Fact]
+    public void GetReq_forwards_extra_parameters_to_query_request()
+    {
+        var request = new GetReq
+        {
+            CollectionName = "book",
+            Ids = new object[] { 1L },
+            ExtraParameters =
+            {
+                ["timezone"] = "America/Chicago",
+                ["ignore_growing"] = "true"
+            }
+        };
+
+        Grpc.QueryRequest grpc = request.ToGrpcQueryRequest("id");
+
+        var queryParams = grpc.QueryParams.ToDictionary(p => p.Key, p => p.Value);
+        Assert.Equal("America/Chicago", queryParams["timezone"]);
+        Assert.Equal("true", queryParams["ignore_growing"]);
+    }
+
+    [Fact]
+    public void GetReq_omits_extra_parameters_when_not_set()
+    {
+        var request = new GetReq { CollectionName = "book", Ids = new object[] { 1L } };
+
+        Grpc.QueryRequest grpc = request.ToGrpcQueryRequest("id");
+
+        Assert.Empty(grpc.QueryParams);
+    }
+
+    [Fact]
     public void QueryReq_accepts_large_topk_limit_with_offset()
     {
         // The large-topk upper cap is removed (no offset+limit window check), but the lower-bound guards
