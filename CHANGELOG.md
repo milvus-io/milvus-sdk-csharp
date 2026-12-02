@@ -1,5 +1,42 @@
 # Changelog
 
+## milvus-sdk-csharp 3.0.2 (2026-12-02)
+
+### Breaking Change
+
+- Rename the V2 function creation type `FunctionSchema` to `Function`, aligning with the
+  Java/C++/Rust SDKs' naming (the wire type stays `Grpc.FunctionSchema`), and remove the
+  BM25-specific `CreateBm25` factory. Consumers must recompile and use `new Function(...)`; the
+  generic constructor plus the now-open `Params` cover the same configuration, and
+  `InputFieldIds` / `OutputFieldIds` are exposed (populated by `describe_collection`, never sent on
+  create).
+- Demote `CollectionTsCache` from public to internal (it is an implementation detail, mirroring the
+  C++/Rust SDKs). Consumers calling `CollectionTsCache.Instance.*` must switch to the public
+  `CacheConfig.SetCapacity` entry point for capacity tuning.
+
+### Feature
+
+- Text embedding functions: `Function.Params` is now settable, so embedding functions can carry
+  `provider` / `model_deployment_id` / `dimension` and related settings
+- Large TopK support in search and query (`query_mode=large_topk`)
+- `GetReq.ExtraParameters`: forward extra query parameters (timezone, time_fields, offset, limit,
+  ignore_growing, order_by_fields, ...) to the underlying query request, matching Query/Search and
+  the Java/C++/pymilvus SDKs
+- `ExternalField` mapping on struct fields
+- Opt-in zstd compression for gRPC messages (`ConnectConfig.EnableZstdCompression`, disabled by
+  default)
+- `CacheConfig`: bound `CollectionTsCache` capacity (default 4096) and expose runtime capacity
+  tuning for both the schema and timestamp caches
+
+### Fix
+
+- Raise the single-call gRPC message size cap to 2 GB
+
+### Improvement
+
+- Strong-name sign both SDK assemblies (PublicKeyToken `935508312d658e9a`) so consumers with
+  signing / code-analysis rules no longer get CS8002 when referencing the packages
+
 ## milvus-sdk-csharp 3.0.1 (2026-11-18)
 
 ### Feature
