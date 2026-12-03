@@ -8,6 +8,10 @@ on:
     - 3.0
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-v1:
     name: Build and test V1 with Milvus ${{ matrix.milvus_version }}
