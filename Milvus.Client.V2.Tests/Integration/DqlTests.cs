@@ -1184,6 +1184,7 @@ public class DqlTests
         server.Service.SearchIteratorToken = "tok-1";
         // The server pins a snapshot timestamp for the iterator, which the client must forward on page 2.
         server.Service.NextSearchSessionTs = 999;
+        server.Service.SearchIteratorCursorForCall = call => call == 0 ? "c1:call-0" : "";
 
         var pages = new List<SingleResult>();
         await foreach (SingleResult page in client
@@ -1193,7 +1194,7 @@ public class DqlTests
                 VectorFieldName = "embedding",
                 Vectors = new[] { new ReadOnlyMemory<float>(new[] { 1f, 2f, 3f, 4f }) },
                 MetricType = MetricType.L2,
-                Limit = 2,
+                Limit = 3,
                 BatchSize = 1
             })
             .WithCancellation(TestContext.Current.CancellationToken))
@@ -1201,16 +1202,16 @@ public class DqlTests
             pages.Add(page);
         }
 
-        // The mock returns 1 hit per call; Limit=2 + BatchSize=1 drives two pages, then the loop ends.
-        Assert.Equal(2, pages.Count);
+        // The mock returns 1 hit per call; Limit=3 + BatchSize=1 drives three pages, then the loop ends.
+        Assert.Equal(3, pages.Count);
         // Each page exposes the hit's score and primary key (the mock returns one hit with score 0.5 and id 1).
         Assert.Equal(new[] { 0.5f }, pages[0].Scores);
         Assert.Equal(1L, pages[0].Ids.LongIds![0]);
         Assert.True(server.Service.Requests.ContainsKey("DescribeCollection"));
         Assert.True(server.Service.Requests.ContainsKey("Search"));
-        Assert.Equal(2, server.Service.SearchRequests.Count);
+        Assert.Equal(3, server.Service.SearchRequests.Count);
 
-        // Page 1 carries no cursor; page 2 must forward the token and last bound returned by page 1.
+        // Page 1 carries no cursor; page 2 forwards page 1's cursor; page 2 returns "" so page 3 drops it.
         var page1 = server.Service.SearchRequests[0];
         var page1Params = page1.SearchParams.ToDictionary(p => p.Key, p => p.Value);
         Assert.Equal("True", page1Params["iterator"]);
@@ -1218,13 +1219,22 @@ public class DqlTests
         Assert.Equal("1", page1Params["topk"]);
         Assert.Equal("1", page1Params["search_iter_batch_size"]);
         Assert.DoesNotContain("search_iter_id", page1Params);
+        Assert.DoesNotContain("search_iter_cursor", page1Params);
 
         var page2 = server.Service.SearchRequests[1];
         var page2Params = page2.SearchParams.ToDictionary(p => p.Key, p => p.Value);
         Assert.Equal("tok-1", page2Params["search_iter_id"]);
         Assert.Equal("1.500000000000000", page2Params["search_iter_last_bound"]);
+        Assert.Equal("c1:call-0", page2Params["search_iter_cursor"]);
         // The snapshot timestamp returned by page 1 is pinned for page 2.
         Assert.Equal(999UL, page2.GuaranteeTimestamp);
+
+        var page3 = server.Service.SearchRequests[2];
+        var page3Params = page3.SearchParams.ToDictionary(p => p.Key, p => p.Value);
+        Assert.Equal("tok-1", page3Params["search_iter_id"]);
+        Assert.Equal("1.500000000000000", page3Params["search_iter_last_bound"]);
+        Assert.DoesNotContain("search_iter_cursor", page3Params);
+        Assert.Equal(999UL, page3.GuaranteeTimestamp);
     }
 
     [Fact]
