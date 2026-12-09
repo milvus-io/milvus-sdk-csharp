@@ -1,5 +1,13 @@
 # Changelog
 
+## milvus-sdk-csharp 3.0.3 (2026-12-09)
+
+### Feature
+
+- `SearchIteratorV2` forwards the server-provided search-iterator cursor (`search_iter_cursor`) across
+  pages, resuming multi-page iteration from the exact server-side position and dropping the cursor once
+  the server stops returning one
+
 ## milvus-sdk-csharp 3.0.2 (2026-12-02)
 
 ### Breaking Change
