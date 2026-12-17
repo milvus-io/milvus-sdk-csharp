@@ -23,6 +23,9 @@
     <PackageVersion Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="8.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.Json" Version="8.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.3" />
+    <!-- Consumer-facing OpenTelemetry signals (ActivitySource/Meter) for the netstandard2.0/net462 targets;
+         net8.0 has System.Diagnostics.DiagnosticSource in the shared framework. -->
+    <PackageVersion Include="System.Diagnostics.DiagnosticSource" Version="8.0.1" />
     <PackageVersion Include="Testcontainers.Milvus" Version="4.14.0" />
     <!-- Must stay on the 2.x line: the 3.x line targets Microsoft.Testing.Platform v2, while
          xunit.v3 3.2.2 pins MTP v1.9.1, and the mismatch fails the build with CS1705. -->

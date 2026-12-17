@@ -18,6 +18,7 @@ public sealed partial class MilvusClientV2
         CreateIndexReq request,
         CancellationToken cancellationToken = default)
     {
+        using ApiSpanScope api = BeginApiSpan(nameof(CreateIndexAsync));
         Verify.NotNull(request);
 
         if (request.Indexes.Count == 0)

@@ -105,16 +105,19 @@ public sealed partial class MilvusClientV2
     /// </summary>
     public async Task<DescribeRoleResp> DescribeRoleAsync(DescribeRoleReq request, CancellationToken cancellationToken = default)
     {
+        using ApiSpanScope api = BeginApiSpan(nameof(DescribeRoleAsync));
         Verify.NotNull(request);
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
 
         Grpc.SelectGrantRequest selectGrantRequest = request.ToGrpcSelectGrantRequest();
         Grpc.SelectGrantResponse grantResponse = await InvokeAsync(
-            GrpcClient.SelectGrantAsync, selectGrantRequest, static r => r.Status, cancellationToken).ConfigureAwait(false);
+            GrpcClient.SelectGrantAsync, selectGrantRequest, static r => r.Status, cancellationToken,
+            nameof(GrpcClient.SelectGrantAsync)).ConfigureAwait(false);
 
         Grpc.SelectRoleRequest selectRoleRequest = request.ToGrpcSelectRoleRequest();
         Grpc.SelectRoleResponse roleResponse = await InvokeAsync(
-            GrpcClient.SelectRoleAsync, selectRoleRequest, static r => r.Status, cancellationToken).ConfigureAwait(false);
+            GrpcClient.SelectRoleAsync, selectRoleRequest, static r => r.Status, cancellationToken,
+            nameof(GrpcClient.SelectRoleAsync)).ConfigureAwait(false);
 
         return DescribeRoleResp.FromGrpc(roleResponse, grantResponse);
     }
