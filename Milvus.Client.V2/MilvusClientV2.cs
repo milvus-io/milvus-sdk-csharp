@@ -1,6 +1,7 @@
 #if NET5_0_OR_GREATER
 using System.Net.Http;
 #endif
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Grpc.Core;
@@ -39,6 +40,20 @@ public sealed partial class MilvusClientV2 : IDisposable
     // global-cluster routing error (the current primary cannot serve the request; probe the topology for a primary
     // change and retry), mirroring the Java SDK's RpcUtils.handleGlobalRoutingError.
     private const string GlobalRoutingErrorMarker = "STREAMING_CODE_REPLICATE_VIOLATION";
+
+    /// <summary>
+    /// The name of the <see cref="System.Diagnostics.ActivitySource" /> and
+    /// <see cref="System.Diagnostics.Metrics.Meter" /> the SDK emits its consumer-facing OpenTelemetry
+    /// tracing and metrics against: every status-bearing unary gRPC call is recorded as an <c>Activity</c>
+    /// (with the W3C trace context propagated to the server over gRPC metadata) and as a call counter /
+    /// duration histogram. Calls that cannot go through the unary RPC chokepoint — <c>ConnectAsync</c>, the
+    /// <c>DumpMessages</c> stream and <c>GetReplicateInfoAsync</c> (whose response carries no status) — only
+    /// propagate the trace context and emit neither an Activity nor a metric. Consumers configure their
+    /// OpenTelemetry collector with <c>AddSource(MilvusClientV2.ActivitySourceName)</c> and
+    /// <c>AddMeter(MilvusClientV2.ActivitySourceName)</c>; with no listener registered the recording cost is
+    /// negligible.
+    /// </summary>
+    public const string ActivitySourceName = "Milvus.Client.V2";
 
     /// <summary>
     /// Creates a new <see cref="MilvusClientV2" />, connecting to the given Milvus instance.
@@ -245,7 +260,7 @@ public sealed partial class MilvusClientV2 : IDisposable
         try
         {
             Grpc.ConnectResponse response = await GrpcClient.ConnectAsync(
-                request, CreateCallOptions(cancellationToken)).ConfigureAwait(false);
+                request, CreateCallOptionsWithTrace(cancellationToken)).ConfigureAwait(false);
 
             var code = (MilvusErrorCode)response.Status.Code;
 
@@ -869,7 +884,7 @@ public sealed partial class MilvusClientV2 : IDisposable
     // Server-streaming calls that can outlive the connect timeout (e.g. an unbounded DumpMessages stream with
     // EndTimetick=0) must not inherit the per-call ConnectTimeout deadline, which is intended for unary calls.
     internal CallOptions CallOptionsForStreaming(CancellationToken cancellationToken)
-        => ReadCallOptions().WithCancellationToken(cancellationToken);
+        => AddTraceHeaders(ReadCallOptions().WithCancellationToken(cancellationToken));
 
     // Applies a fresh ConnectTimeout deadline on every call, rather than a fixed absolute deadline captured once
     // at construction time (which would expire and break every later call on a long-lived client).
@@ -882,6 +897,41 @@ public sealed partial class MilvusClientV2 : IDisposable
         }
 
         return options;
+    }
+
+    // Creates the per-call options and injects the ambient W3C trace context into the gRPC metadata, so a host
+    // application's distributed traces (including server-side Milvus spans) link up with the client call. The
+    // trace headers must be applied per call rather than baked into the shared _callOptions, which is cached at
+    // construction and rebuilt only on database/credential changes, so they always carry the current activity.
+    private CallOptions CreateCallOptionsWithTrace(CancellationToken cancellationToken)
+        => AddTraceHeaders(CreateCallOptions(cancellationToken));
+
+    // Adds the W3C traceparent/tracestate headers for the ambient Activity (when any) to the call options,
+    // preserving the existing headers (authorization, dbname, zstd encoding).
+    private static CallOptions AddTraceHeaders(CallOptions options)
+    {
+        Activity? activity = Activity.Current;
+        if (activity is null || activity.IdFormat != ActivityIdFormat.W3C || activity.TraceId == default)
+        {
+            return options;
+        }
+
+        var headers = new Metadata();
+        if (options.Headers is { } existingHeaders)
+        {
+            foreach (Metadata.Entry entry in existingHeaders)
+            {
+                headers.Add(entry.Key, entry.Value);
+            }
+        }
+
+        headers.Add("traceparent", Otel.GetW3CTraceParent(activity));
+        if (!string.IsNullOrEmpty(activity.TraceStateString))
+        {
+            headers.Add("tracestate", activity.TraceStateString!);
+        }
+
+        return options.WithHeaders(headers);
     }
 
     // Snapshots the shared _callOptions under the connect lock so a concurrent UseDatabaseAsync cannot
@@ -999,8 +1049,24 @@ public sealed partial class MilvusClientV2 : IDisposable
         // enclosing logical operation is active (LogicalOperationDepth > 0, e.g. a schema-mismatch retry that
         // re-enters the facade), skip per-attempt recording; the facade wrapper records the final outcome once.
         string? telemetryOperation = LogicalOperationDepth.Value == 0 ? ToTelemetryOperation(callerName) : null;
-        string? telemetryCollection = telemetryOperation is null ? null : TryGetTelemetryCollection(request);
         System.Diagnostics.Stopwatch? telemetryStopwatch = telemetryOperation is null ? null : System.Diagnostics.Stopwatch.StartNew();
+
+        // Consumer-facing OpenTelemetry (issue #85): record the gRPC call as an Activity on the SDK's
+        // ActivitySource and report its duration/outcome to the SDK's Meter. The Activity and stopwatch wrap the
+        // transport retry loop, so a transport-retried call (with its backoff) emits exactly one span and one
+        // measurement. Unlike the server-bound telemetry above, this records every RPC (including internal ones
+        // such as DescribeCollection, and each facade-level retry: a SchemaMismatch retry re-enters InvokeAsync,
+        // so one InsertAsync user call can surface as several "Insert" spans/measurements) and is surfaced to any
+        // registered ActivityListener/MeterListener (e.g. an OpenTelemetry collector) in the host application.
+        // The operation name and collection tag are derived depth-independently: InsertAsync/UpsertAsync are
+        // wrapped in RecordLogicalOperationAsync (LogicalOperationDepth > 0), but their InvokeAsync calls still
+        // carry the logical operation name and the db.collection.name tag so consumers can attribute them to a
+        // collection.
+        string operationName = ToOtelOperation(callerName) ?? callerName;
+        string? telemetryCollection = TryGetTelemetryCollection(request);
+        Activity? activity = StartOtelActivity(operationName, func, telemetryCollection);
+
+        System.Diagnostics.Stopwatch otelStopwatch = System.Diagnostics.Stopwatch.StartNew();
 
         try
         {
@@ -1009,7 +1075,7 @@ public sealed partial class MilvusClientV2 : IDisposable
                 TResponse response = await RetryPolicy.ExecuteAsync(
                     async innerCt =>
                     {
-                        TResponse innerResponse = await func(request, CreateCallOptions(innerCt)).ConfigureAwait(false);
+                        TResponse innerResponse = await func(request, CreateCallOptionsWithTrace(innerCt)).ConfigureAwait(false);
                         Grpc.Status status = getStatus(innerResponse);
                         var code = (MilvusErrorCode)status.Code;
 
@@ -1035,6 +1101,13 @@ public sealed partial class MilvusClientV2 : IDisposable
                     cancellationToken,
                     IsGlobalClusterRoutingErrorRetryable,
                     OnGlobalClusterAttemptFailed).ConfigureAwait(false);
+
+                if (activity is not null)
+                {
+                    SetOtelSuccessTag(activity);
+                }
+
+                RecordOtelMetric(operationName, telemetryCollection, otelStopwatch, success: true);
 
                 if (telemetryStopwatch is not null)
                 {
@@ -1072,6 +1145,18 @@ public sealed partial class MilvusClientV2 : IDisposable
         }
         catch (Exception ex)
         {
+            // A caller-cancelled call (OperationCanceledException, mapped from a RpcException(Cancelled) when
+            // the caller's token fired) is not a failure: mark the span CANCELLED instead of error, and skip the
+            // error metric so dashboards do not count user cancellations as errors.
+            bool cancelled = ex is OperationCanceledException;
+
+            SetOtelError(activity, ex, cancelled);
+
+            if (!cancelled)
+            {
+                RecordOtelMetric(operationName, telemetryCollection, otelStopwatch, success: false);
+            }
+
             if (telemetryStopwatch is not null)
             {
 #pragma warning disable CA1031 // Telemetry must never throw into the caller; the RPC result is authoritative.
@@ -1087,6 +1172,153 @@ public sealed partial class MilvusClientV2 : IDisposable
 
             throw;
         }
+        finally
+        {
+            StopOtelActivity(activity);
+        }
+    }
+
+    // Starts and tags the consumer-facing Activity. Must never throw into the caller: the runtime invokes
+    // registered listeners' Sample callback without a guard, so a throwing listener would otherwise break the
+    // RPC call. Returns null (with any partially-created activity stopped) when the listener misbehaves.
+    private static Activity? StartOtelActivity<TRequest, TResponse>(
+        string operationName, Func<TRequest, CallOptions, AsyncUnaryCall<TResponse>> func, string? collection)
+    {
+        Activity? activity = null;
+#pragma warning disable CA1031 // Telemetry must never throw into the caller; the RPC result is authoritative.
+        try
+        {
+            activity = Otel.ActivitySource.StartActivity(operationName, ActivityKind.Client);
+            if (activity is not null)
+            {
+                activity.SetTag("rpc.system", "grpc");
+                // Standard RPC/DB semantic-convention attributes so generic OTel processors/dashboards can
+                // classify the span by gRPC method and target database without depending on the custom milvus.* tags.
+                activity.SetTag("rpc.service", ToRpcService(func));
+                activity.SetTag("rpc.method", ToRpcMethod(func));
+                activity.SetTag("db.system", "milvus");
+                activity.SetTag(Otel.OperationTag, operationName);
+                if (collection is not null)
+                {
+                    activity.SetTag(Otel.CollectionTag, collection);
+                }
+            }
+
+            return activity;
+        }
+        catch (Exception)
+        {
+            try
+            {
+                activity?.Dispose();
+            }
+            catch (Exception)
+            {
+            }
+
+            return null;
+        }
+#pragma warning restore CA1031
+    }
+
+    // Stops/disposes the Activity. Must never throw into the caller: a listener's ActivityStopped callback would
+    // otherwise replace the RPC result (success or failure) with an unexpected exception.
+    private static void StopOtelActivity(Activity? activity)
+    {
+        if (activity is null)
+        {
+            return;
+        }
+
+#pragma warning disable CA1031 // Telemetry must never throw into the caller; the RPC result is authoritative.
+        try
+        {
+            activity.Dispose();
+        }
+        catch (Exception)
+        {
+        }
+#pragma warning restore CA1031
+    }
+
+    // Sets the success status tag. Must never throw into the caller (same rationale as the other helpers).
+    private static void SetOtelSuccessTag(Activity? activity)
+    {
+        if (activity is null)
+        {
+            return;
+        }
+
+#pragma warning disable CA1031 // Telemetry must never throw into the caller; the RPC result is authoritative.
+        try
+        {
+            activity.SetTag("rpc.grpc.status_code", 0);
+        }
+        catch (Exception)
+        {
+        }
+#pragma warning restore CA1031
+    }
+
+    // Tags/statuses the Activity for a failure or caller cancellation. Must never throw into the caller (same
+    // rationale as the other helpers).
+    private static void SetOtelError(Activity? activity, Exception ex, bool cancelled)
+    {
+        if (activity is null)
+        {
+            return;
+        }
+
+#pragma warning disable CA1031 // Telemetry must never throw into the caller; the RPC result is authoritative.
+        try
+        {
+            if (ex is MilvusException milvusException)
+            {
+                activity.SetTag("milvus.error_code", (int)milvusException.ErrorCode);
+                // rpc.grpc.status_code follows the OTel gRPC semantic convention (a numeric status code).
+                // Transport failures carry the gRPC status; a server-reported Milvus error travels over a
+                // gRPC-OK transport, so it records 0 while the span itself is still marked as an error.
+                activity.SetTag("rpc.grpc.status_code", (int)(milvusException.GrpcStatusCode ?? StatusCode.OK));
+            }
+            else if (cancelled)
+            {
+                activity.SetTag("rpc.grpc.status_code", (int)StatusCode.Cancelled);
+            }
+
+            if (!cancelled)
+            {
+                activity.SetStatus(ActivityStatusCode.Error, ex.Message);
+            }
+        }
+        catch (Exception)
+        {
+        }
+#pragma warning restore CA1031
+    }
+
+    // Records the call's duration and outcome on the SDK's Meter. Must never throw into the caller; the RPC
+    // result is authoritative (matching the telemetry recording above).
+    private static void RecordOtelMetric(string operation, string? collection, System.Diagnostics.Stopwatch stopwatch, bool success)
+    {
+#pragma warning disable CA1031 // Telemetry must never throw into the caller; the RPC result is authoritative.
+        try
+        {
+            var tags = new TagList { { Otel.OperationTag, operation } };
+            if (collection is not null)
+            {
+                tags.Add(Otel.CollectionTag, collection);
+            }
+
+            tags.Add(Otel.StatusTag, success ? "ok" : "error");
+
+            double elapsedSeconds = stopwatch.Elapsed.TotalSeconds;
+            Otel.RpcCalls.Add(1, in tags);
+            Otel.RpcDuration.Record(elapsedSeconds, in tags);
+        }
+        catch (Exception)
+        {
+        }
+#pragma warning restore CA1031
     }
 
     private static string? ToTelemetryOperation(string callerName)
@@ -1101,6 +1333,39 @@ public sealed partial class MilvusClientV2 : IDisposable
             "RunAnalyzerAsync" => "RunAnalyzer",
             _ => null
         };
+
+    // The consumer-facing OpenTelemetry operation name. Mirrors ToTelemetryOperation but also maps the iterator
+    // paging helpers, whose pages run through the same chokepoint, to the logical operation so dashboards
+    // grouping by milvus.operation aggregate iterator pages with one-shot Search/Query calls. Kept separate so
+    // the server-bound telemetry (which must not count internal iterator pages as user operations) is unaffected.
+    private static string? ToOtelOperation(string callerName)
+        => callerName switch
+        {
+            "SearchIteratorCoreAsync" => "Search",
+            "QueryIteratorCoreAsync" => "Query",
+            _ => ToTelemetryOperation(callerName)
+        };
+
+    // Derives the gRPC service (e.g. "MilvusService") and method (e.g. "GetVersion") names from the stub
+    // delegate, matching the OpenTelemetry RPC semantic conventions. Reading MethodInfo names is metadata-only,
+    // so it is trimming/AOT-safe.
+    private static string ToRpcService<TRequest, TResponse>(
+        Func<TRequest, CallOptions, AsyncUnaryCall<TResponse>> func)
+    {
+        string? typeName = func.Method.DeclaringType?.Name;
+        return typeName is not null && typeName.EndsWith("Client", StringComparison.Ordinal)
+            ? typeName.Substring(0, typeName.Length - "Client".Length)
+            : typeName ?? "MilvusService";
+    }
+
+    private static string ToRpcMethod<TRequest, TResponse>(
+        Func<TRequest, CallOptions, AsyncUnaryCall<TResponse>> func)
+    {
+        string name = func.Method.Name;
+        return name.EndsWith("Async", StringComparison.Ordinal)
+            ? name.Substring(0, name.Length - "Async".Length)
+            : name;
+    }
 
     // Runs a logical DML/DQL operation (which may internally re-enter the facade, e.g. a schema-mismatch
     // retry) and records exactly one telemetry metric for its final outcome, mirroring the Java
@@ -1147,6 +1412,21 @@ public sealed partial class MilvusClientV2 : IDisposable
     private static string? TryGetTelemetryCollection(object request)
         => request switch
         {
+            // The DML/DQL operations, plus the common collection-lifecycle and index operations that carry a
+            // collection, so db.collection.name tags DDL spans/metrics too.
+            Grpc.CreateCollectionRequest r => r.CollectionName,
+            Grpc.DropCollectionRequest r => r.CollectionName,
+            Grpc.HasCollectionRequest r => r.CollectionName,
+            Grpc.DescribeCollectionRequest r => r.CollectionName,
+            Grpc.AlterCollectionRequest r => r.CollectionName,
+            Grpc.TruncateCollectionRequest r => r.CollectionName,
+            Grpc.LoadCollectionRequest r => r.CollectionName,
+            Grpc.ReleaseCollectionRequest r => r.CollectionName,
+            Grpc.GetCollectionStatisticsRequest r => r.CollectionName,
+            Grpc.GetLoadStateRequest r => r.CollectionName,
+            Grpc.CreateIndexRequest r => r.CollectionName,
+            Grpc.DescribeIndexRequest r => r.CollectionName,
+            Grpc.DropIndexRequest r => r.CollectionName,
             Grpc.InsertRequest r => r.CollectionName,
             Grpc.DeleteRequest r => r.CollectionName,
             Grpc.UpsertRequest r => r.CollectionName,

@@ -195,7 +195,11 @@ public sealed partial class MilvusClientV2
         {
             Grpc.DescribeCollectionRequest grpcRequest = request.ToGrpcDescribeCollectionRequest();
             Grpc.DescribeCollectionResponse response = await InvokeAsync(
-                    GrpcClient.DescribeCollectionAsync, grpcRequest, static r => r.Status, ct)
+                    GrpcClient.DescribeCollectionAsync, grpcRequest, static r => r.Status, ct,
+                    // Pass the public facade name explicitly: this local function is invoked via the schema
+                    // cache, so [CallerMemberName] would otherwise leak the internal "DescribeCollectionCore"
+                    // name into consumer-facing spans/metrics.
+                    nameof(DescribeCollectionAsync))
                 .ConfigureAwait(false);
 
             return DescribeCollectionResp.FromGrpc(response);

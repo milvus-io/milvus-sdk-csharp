@@ -457,7 +457,7 @@ public sealed partial class MilvusClientV2
         {
             Grpc.GetReplicateInfoResponse response = await RetryPolicy.ExecuteAsync(
                 async innerCt => await GrpcClient.GetReplicateInfoAsync(
-                        grpcRequest, CreateCallOptions(innerCt)).ConfigureAwait(false),
+                        grpcRequest, CreateCallOptionsWithTrace(innerCt)).ConfigureAwait(false),
                 _retryConfig,
                 cancellationToken).ConfigureAwait(false);
             return GetReplicateInfoResp.FromGrpc(response);
