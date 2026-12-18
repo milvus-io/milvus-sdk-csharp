@@ -110,6 +110,40 @@ supply a custom `ChannelOptions` in the `ConnectConfig` with `MaxSendMessageSize
 the desired limit. Note that a supplied `ChannelOptions` is used as-is, so it also replaces the default keepalive
 pings and logger factory — re-add those settings if you need them.
 
+## Observability (OpenTelemetry)
+
+The SDK emits consumer-facing OpenTelemetry signals for every unary gRPC call it makes — no SDK configuration
+is required. Register a collector/listener in the host application and the calls show up automatically:
+
+```csharp
+// An OpenTelemetry collector (for example the Aspire dashboard) picks up the spans and metrics:
+using OpenTelemetry.Trace;
+using OpenTelemetry.Metrics;
+
+app.Services.AddOpenTelemetry()
+    .WithTracing(t => t.AddSource(MilvusClientV2.ActivitySourceName))
+    .WithMetrics(m => m.AddMeter(MilvusClientV2.ActivitySourceName));
+```
+
+- **Tracing** — each unary call is recorded as an `Activity` (kind `Client`) on the source `Milvus.Client.V2`,
+  tagged with the standard RPC/DB semantic conventions (`rpc.system=grpc`, `rpc.service`, `rpc.method`,
+  `db.system=milvus`), `milvus.operation` (the SDK operation — for the DML/DQL operations this is the logical
+  telemetry name such as `Search`, for everything else the facade method name such as `CreateCollectionAsync`),
+  `db.collection.name` when the operation targets a collection, and the outcome (`rpc.grpc.status_code`,
+  `milvus.error_code` on errors). Failures are marked as error spans; a caller cancellation is marked
+  `CANCELLED` rather than an error.
+- **Trace propagation** — the W3C `traceparent` / `tracestate` are injected into the gRPC metadata of every
+  call (unary, `ConnectAsync`, the `DumpMessages` stream and `GetReplicateInfoAsync`), so client-side spans link
+  up with the server-side Milvus spans into one distributed trace. Note `ConnectAsync`, streaming calls and
+  `GetReplicateInfoAsync` carry the trace context but do not themselves emit an Activity or metric — only the
+  status-bearing unary calls through the RPC chokepoint are traced/measured.
+- **Metrics** — each unary call is counted by the `milvus.client.rpc.calls` counter and its duration (seconds)
+  recorded by the `milvus.client.rpc.duration` histogram, tagged with the same operation/collection/status
+  attributes.
+
+With no listener registered the recording cost is negligible. See `examples/v2/OtelExample.cs` for a
+runnable demo that prints the emitted spans to the console.
+
 ## Documentation layout
 
 | Path | Contents |
