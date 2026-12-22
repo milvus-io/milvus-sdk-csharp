@@ -12,6 +12,7 @@ internal static class Program
         var examples = new Dictionary<string, Func<string, Task>>
         {
             [nameof(SimpleExample)] = SimpleExample.Run,
+            [nameof(CalcDistanceExample)] = CalcDistanceExample.Run,
             [nameof(GeneralExample)] = GeneralExample.Run,
             [nameof(AddFieldExample)] = AddFieldExample.Run,
             [nameof(ArrayFieldExample)] = ArrayFieldExample.Run,
