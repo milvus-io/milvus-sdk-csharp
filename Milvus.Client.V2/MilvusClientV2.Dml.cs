@@ -42,14 +42,18 @@ public sealed partial class MilvusClientV2
     /// </example>
     /// <param name="request">The request containing the collection name and field data.</param>
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
-    public Task<MutationResp> InsertAsync(
+    public async Task<MutationResp> InsertAsync(
         InsertReq request,
         CancellationToken cancellationToken = default)
     {
+        // async (not a plain Task-return) so the parent span survives the awaits and brackets the whole
+        // operation (schema load + insert + retry), not just until the Task is returned.
+        using ApiSpanScope api = BeginApiSpan(nameof(InsertAsync));
+
         Verify.NotNull(request);
-        return RecordLogicalOperationAsync(
+        return await RecordLogicalOperationAsync(
             "Insert", request.CollectionName,
-            () => InsertAsync(request, allowRetry: true, cancellationToken));
+            () => InsertAsync(request, allowRetry: true, cancellationToken)).ConfigureAwait(false);
     }
 
     private async Task<MutationResp> InsertAsync(
@@ -118,14 +122,18 @@ public sealed partial class MilvusClientV2
     /// </summary>
     /// <param name="request">The request containing the collection name and field data.</param>
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
-    public Task<MutationResp> UpsertAsync(
+    public async Task<MutationResp> UpsertAsync(
         UpsertReq request,
         CancellationToken cancellationToken = default)
     {
+        // async (not a plain Task-return) so the parent span survives the awaits and brackets the whole
+        // operation (schema load + upsert + retry), not just until the Task is returned.
+        using ApiSpanScope api = BeginApiSpan(nameof(UpsertAsync));
+
         Verify.NotNull(request);
-        return RecordLogicalOperationAsync(
+        return await RecordLogicalOperationAsync(
             "Upsert", request.CollectionName,
-            () => UpsertAsync(request, allowRetry: true, cancellationToken));
+            () => UpsertAsync(request, allowRetry: true, cancellationToken)).ConfigureAwait(false);
     }
 
     private async Task<MutationResp> UpsertAsync(
@@ -199,6 +207,7 @@ public sealed partial class MilvusClientV2
         DeleteReq request,
         CancellationToken cancellationToken = default)
     {
+        using ApiSpanScope api = BeginApiSpan(nameof(DeleteAsync));
         Verify.NotNull(request);
 
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);

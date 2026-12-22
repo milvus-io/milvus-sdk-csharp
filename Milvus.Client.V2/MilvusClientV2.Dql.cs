@@ -256,10 +256,13 @@ public sealed partial class MilvusClientV2
     /// </example>
     /// <param name="request">The query request.</param>
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
-    public Task<QueryResp> QueryAsync(
+    public async Task<QueryResp> QueryAsync(
         QueryReq request,
         CancellationToken cancellationToken = default)
-        => QueryCoreAsync(request, clusterId: null, cancellationToken);
+    {
+        using ApiSpanScope api = BeginApiSpan(nameof(QueryAsync));
+        return await QueryCoreAsync(request, clusterId: null, cancellationToken).ConfigureAwait(false);
+    }
 
     internal async Task<QueryResp> QueryCoreAsync(
         QueryReq request,
@@ -310,10 +313,13 @@ public sealed partial class MilvusClientV2
     /// </summary>
     /// <param name="request">The get request.</param>
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
-    public Task<GetResp> GetAsync(
+    public async Task<GetResp> GetAsync(
         GetReq request,
         CancellationToken cancellationToken = default)
-        => GetCoreAsync(request, clusterId: null, cancellationToken);
+    {
+        using ApiSpanScope api = BeginApiSpan(nameof(GetAsync));
+        return await GetCoreAsync(request, clusterId: null, cancellationToken).ConfigureAwait(false);
+    }
 
     internal async Task<GetResp> GetCoreAsync(
         GetReq request,
@@ -356,7 +362,8 @@ public sealed partial class MilvusClientV2
         InjectClusterId(grpcRequest.QueryParams, clusterId);
 
         Grpc.QueryResults response = await InvokeAsync(
-                GrpcClient.QueryAsync, grpcRequest, static r => r.Status, cancellationToken, nameof(GetAsync))
+                // Get is implemented as a Query RPC, so the sub-span is named after the actual RPC method.
+                GrpcClient.QueryAsync, grpcRequest, static r => r.Status, cancellationToken, nameof(QueryAsync))
             .ConfigureAwait(false);
 
         return GetResp.FromGrpc(response);

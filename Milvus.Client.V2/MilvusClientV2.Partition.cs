@@ -67,6 +67,7 @@ public sealed partial class MilvusClientV2
     public async Task LoadPartitionsAsync(
         LoadPartitionsReq request, CancellationToken cancellationToken = default)
     {
+        using ApiSpanScope api = BeginApiSpan(nameof(LoadPartitionsAsync));
         Verify.NotNull(request);
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
         Grpc.LoadPartitionsRequest grpcRequest = request.ToGrpcLoadPartitionsRequest();

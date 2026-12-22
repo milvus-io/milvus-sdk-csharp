@@ -110,6 +110,55 @@ supply a custom `ChannelOptions` in the `ConnectConfig` with `MaxSendMessageSize
 the desired limit. Note that a supplied `ChannelOptions` is used as-is, so it also replaces the default keepalive
 pings and logger factory — re-add those settings if you need them.
 
+## Observability (OpenTelemetry)
+
+The SDK emits consumer-facing OpenTelemetry signals for every unary gRPC call it makes — no SDK configuration
+is required. Register a collector/listener in the host application and the calls show up automatically:
+
+```csharp
+// An OpenTelemetry collector (for example the Aspire dashboard) picks up the spans and metrics:
+using OpenTelemetry.Trace;
+using OpenTelemetry.Metrics;
+
+app.Services.AddOpenTelemetry()
+    .WithTracing(t => t.AddSource(MilvusClientV2.ActivitySourceName))
+    .WithMetrics(m => m.AddMeter(MilvusClientV2.ActivitySourceName));
+```
+
+- **Tracing** — each unary call is recorded as an `Activity` (kind `Client`) on the source `Milvus.Client.V2`,
+  tagged with the standard RPC/DB semantic conventions (`rpc.system=grpc`, `rpc.service`, `rpc.method`,
+  `db.system=milvus`),   `milvus.operation` (the SDK operation — every span uses a logical short name without the `Async` suffix: the
+  DML/DQL operations use the logical telemetry name such as `Search`, everything else the facade method name
+  minus `Async` such as `CreateCollection`),
+  `db.collection.name` when the operation targets a collection, and the outcome (`rpc.status_code` — the
+  canonical gRPC status code name such as `OK`/`UNAVAILABLE`, `milvus.error_code` on errors). Failures are marked
+  as error spans; a caller cancellation is marked `CANCELLED` rather than an error. Multi-RPC operations
+  (`CreateCollectionAsync`, `OptimizeAsync`, the `Sync=true` load/flush/index paths, iterators, …) also emit an
+  API-level parent span (tagged `milvus.api=true`) so their internal RPC spans nest under one parent; iterators
+  wrap the whole `await foreach` in a single span. Parent spans are not themselves marked Error/CANCELLED — the
+  nested per-call child spans carry the outcome, so filters/alerts should key off the child spans. Note `GetAsync`
+  is implemented as a `Query` RPC, so its per-call span and metrics carry `milvus.operation=Query` (only the
+  `Get` parent span identifies it as a Get); `DescribeRoleAsync` similarly decomposes into `SelectGrant` +
+  `SelectRole`.
+- **Trace propagation** — the W3C `traceparent` / `tracestate` are injected into the gRPC metadata of every
+  call (unary, `ConnectAsync`, the `DumpMessages` stream and `GetReplicateInfoAsync`), so client-side spans link
+  up with the server-side Milvus spans into one distributed trace. Note `ConnectAsync`, streaming calls and
+  `GetReplicateInfoAsync` carry the trace context but do not themselves emit an Activity or metric — only the
+  status-bearing unary calls through the RPC chokepoint are traced/measured.
+- **Metrics** — each unary call is counted by the `milvus.client.rpc.calls` counter and its duration (seconds)
+  recorded by the `milvus.client.rpc.duration` histogram, tagged with the same operation/collection/status
+  attributes. The `status` tag is the SDK's coarse outcome (`ok`/`error`/`cancelled`) — deliberately distinct from
+  the span's `rpc.status_code` (canonical gRPC code name, e.g. `UNAVAILABLE`): a server-reported Milvus error is
+  `error` with no gRPC code, and a caller cancellation is `cancelled`. The duration covers a single RPC chokepoint
+  invocation including transport-retry backoff; a schema-mismatch retry re-enters the chokepoint and records
+  separate spans/measurements (one `error` attempt followed by an `ok` retry). The metrics carry
+  `db.collection.name` as an attribute dimension (unbounded user input), so many collections inflate metric
+  cardinality — collectors can drop the dimension with an OTel metric View (e.g. `AddView` excluding
+  `db.collection.name`).
+
+With no listener registered the recording cost is negligible. See `examples/v2/OtelExample.cs` for a
+runnable demo that prints the emitted spans to the console.
+
 ## Documentation layout
 
 | Path | Contents |

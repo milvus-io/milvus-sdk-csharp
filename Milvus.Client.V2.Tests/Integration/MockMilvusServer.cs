@@ -371,8 +371,21 @@ internal sealed class MockMilvusService : MilvusService.MilvusServiceBase
     public override Task<GetVersionResponse> GetVersion(GetVersionRequest request, ServerCallContext context)
     {
         Record(nameof(GetVersion), request);
+        LastRequestTraceParent = context.RequestHeaders.GetValue("traceparent");
+        LastRequestTraceState = context.RequestHeaders.GetValue("tracestate");
         return Task.FromResult(new GetVersionResponse { Status = NextStatus(), Version = ServerVersion });
     }
+
+    /// <summary>
+    /// The W3C <c>traceparent</c> header on the most recent <c>GetVersion</c> or <c>Search</c> request
+    /// (<c>null</c> when the client did not inject trace context), used to assert distributed-trace propagation.
+    /// </summary>
+    public string? LastRequestTraceParent { get; private set; }
+
+    /// <summary>
+    /// The W3C <c>tracestate</c> header on the most recent <c>GetVersion</c> or <c>Search</c> request.
+    /// </summary>
+    public string? LastRequestTraceState { get; private set; }
 
     /// <summary>
     /// The number of <c>Connect</c> RPCs received (used to assert connection resets).
@@ -572,6 +585,8 @@ internal sealed class MockMilvusService : MilvusService.MilvusServiceBase
     {
         Record(nameof(Search), request);
         SearchRequests.Add(request);
+        LastRequestTraceParent = context.RequestHeaders.GetValue("traceparent");
+        LastRequestTraceState = context.RequestHeaders.GetValue("tracestate");
         LastSearchedCollection = request.CollectionName;
         LastSearchTopK = int.Parse(request.SearchParams.Single(p => p.Key == "topk").Value, System.Globalization.CultureInfo.InvariantCulture);
         LastSearchGuaranteeTimestamp = request.GuaranteeTimestamp;
@@ -672,6 +687,8 @@ internal sealed class MockMilvusService : MilvusService.MilvusServiceBase
     public override Task<QueryResults> Query(QueryRequest request, ServerCallContext context)
     {
         Record(nameof(Query), request);
+        LastRequestTraceParent = context.RequestHeaders.GetValue("traceparent");
+        LastRequestTraceState = context.RequestHeaders.GetValue("tracestate");
         QueryRequests.Add(request);
         LastQueriedCollection = request.CollectionName;
         LastQueryExpression = request.Expr;
@@ -1554,6 +1571,8 @@ internal sealed class MockMilvusService : MilvusService.MilvusServiceBase
     public override Task<GetReplicateInfoResponse> GetReplicateInfo(GetReplicateInfoRequest request, ServerCallContext context)
     {
         Record(nameof(GetReplicateInfo), request);
+        LastRequestTraceParent = context.RequestHeaders.GetValue("traceparent");
+        LastRequestTraceState = context.RequestHeaders.GetValue("tracestate");
         return Task.FromResult(new GetReplicateInfoResponse());
     }
 

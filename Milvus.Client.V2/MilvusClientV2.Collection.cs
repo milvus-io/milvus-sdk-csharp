@@ -89,6 +89,8 @@ public sealed partial class MilvusClientV2
         CreateCollectionReq request,
         CancellationToken cancellationToken = default)
     {
+        using ApiSpanScope api = BeginApiSpan(nameof(CreateCollectionAsync));
+
         Verify.NotNull(request);
 
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
@@ -195,7 +197,11 @@ public sealed partial class MilvusClientV2
         {
             Grpc.DescribeCollectionRequest grpcRequest = request.ToGrpcDescribeCollectionRequest();
             Grpc.DescribeCollectionResponse response = await InvokeAsync(
-                    GrpcClient.DescribeCollectionAsync, grpcRequest, static r => r.Status, ct)
+                    GrpcClient.DescribeCollectionAsync, grpcRequest, static r => r.Status, ct,
+                    // Pass the public facade name explicitly: this local function is invoked via the schema
+                    // cache, so [CallerMemberName] would otherwise leak the internal "DescribeCollectionCore"
+                    // name into consumer-facing spans/metrics.
+                    nameof(DescribeCollectionAsync))
                 .ConfigureAwait(false);
 
             return DescribeCollectionResp.FromGrpc(response);
@@ -326,6 +332,7 @@ public sealed partial class MilvusClientV2
         LoadCollectionReq request,
         CancellationToken cancellationToken = default)
     {
+        using ApiSpanScope api = BeginApiSpan(nameof(LoadCollectionAsync));
         Verify.NotNull(request);
 
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
@@ -402,6 +409,7 @@ public sealed partial class MilvusClientV2
         GetLoadStateReq request,
         CancellationToken cancellationToken = default)
     {
+        using ApiSpanScope api = BeginApiSpan(nameof(GetLoadStateAsync));
         Verify.NotNull(request);
 
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
@@ -430,7 +438,8 @@ public sealed partial class MilvusClientV2
             progressRequest.PartitionNames.AddRange(request.PartitionNames);
 
             Grpc.GetLoadingProgressResponse progressResponse = await InvokeAsync(
-                    GrpcClient.GetLoadingProgressAsync, progressRequest, static r => r.Status, cancellationToken)
+                    GrpcClient.GetLoadingProgressAsync, progressRequest, static r => r.Status, cancellationToken,
+                    nameof(GrpcClient.GetLoadingProgressAsync))
                 .ConfigureAwait(false);
             result.Progress = progressResponse.Progress;
         }
@@ -448,6 +457,7 @@ public sealed partial class MilvusClientV2
         AddCollectionFieldReq request,
         CancellationToken cancellationToken = default)
     {
+        using ApiSpanScope api = BeginApiSpan(nameof(GrpcClient.AddCollectionFieldAsync));
         Verify.NotNull(request);
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
 
@@ -461,14 +471,16 @@ public sealed partial class MilvusClientV2
         Grpc.AlterCollectionSchemaRequest grpcRequest = request.ToGrpcAlterCollectionSchemaRequest();
         try
         {
-            await InvokeAsync(GrpcClient.AlterCollectionSchemaAsync, grpcRequest, static r => r.AlterStatus, cancellationToken).ConfigureAwait(false);
+            await InvokeAsync(GrpcClient.AlterCollectionSchemaAsync, grpcRequest, static r => r.AlterStatus, cancellationToken,
+                nameof(GrpcClient.AlterCollectionSchemaAsync)).ConfigureAwait(false);
         }
         catch (MilvusException ex) when (!isSubFieldPath
             && (ex.GrpcStatusCode == global::Grpc.Core.StatusCode.Unimplemented
                 || IsExternalCollectionSchemaAlterUnsupported(ex)))
         {
             Grpc.AddCollectionFieldRequest legacyRequest = request.ToGrpcAddCollectionFieldRequest();
-            await InvokeAsync(GrpcClient.AddCollectionFieldAsync, legacyRequest, cancellationToken).ConfigureAwait(false);
+            await InvokeAsync(GrpcClient.AddCollectionFieldAsync, legacyRequest, cancellationToken,
+                nameof(GrpcClient.AddCollectionFieldAsync)).ConfigureAwait(false);
         }
 
         InvalidateCollectionCaches(request.CollectionName, ResolveDatabaseName(request.DatabaseName));
@@ -497,6 +509,7 @@ public sealed partial class MilvusClientV2
 #pragma warning disable CS0618 // AddCollectionFunctionReq is [Obsolete] but remains supported on this facade.
     public async Task AddCollectionFunctionAsync(AddCollectionFunctionReq request, CancellationToken cancellationToken = default)
     {
+        using ApiSpanScope api = BeginApiSpan(nameof(AddCollectionFunctionAsync));
         Verify.NotNull(request);
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
         DescribeCollectionResp description = await DescribeCollectionAsync(new DescribeCollectionReq { DatabaseName = request.DatabaseName, CollectionName = request.CollectionName }, cancellationToken).ConfigureAwait(false);
@@ -511,6 +524,7 @@ public sealed partial class MilvusClientV2
     /// </summary>
     public async Task AlterCollectionFunctionAsync(AlterCollectionFunctionReq request, CancellationToken cancellationToken = default)
     {
+        using ApiSpanScope api = BeginApiSpan(nameof(AlterCollectionFunctionAsync));
         Verify.NotNull(request);
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
         DescribeCollectionResp description = await DescribeCollectionAsync(new DescribeCollectionReq { DatabaseName = request.DatabaseName, CollectionName = request.CollectionName }, cancellationToken).ConfigureAwait(false);
@@ -530,6 +544,7 @@ public sealed partial class MilvusClientV2
 #pragma warning disable CS0618 // DropCollectionFunctionReq is [Obsolete] but remains supported on this facade.
     public async Task DropCollectionFunctionAsync(DropCollectionFunctionReq request, CancellationToken cancellationToken = default)
     {
+        using ApiSpanScope api = BeginApiSpan(nameof(DropCollectionFunctionAsync));
         Verify.NotNull(request);
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
         DescribeCollectionResp description = await DescribeCollectionAsync(new DescribeCollectionReq { DatabaseName = request.DatabaseName, CollectionName = request.CollectionName }, cancellationToken).ConfigureAwait(false);
@@ -693,6 +708,7 @@ public sealed partial class MilvusClientV2
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
     public async Task RefreshLoadAsync(RefreshLoadReq request, CancellationToken cancellationToken = default)
     {
+        using ApiSpanScope api = BeginApiSpan(nameof(RefreshLoadAsync));
         Verify.NotNull(request);
         request.Validate();
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);

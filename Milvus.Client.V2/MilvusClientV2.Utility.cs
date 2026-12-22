@@ -17,6 +17,7 @@ public sealed partial class MilvusClientV2
     /// </summary>
     public async Task<CompactResp> CompactAsync(CompactReq request, CancellationToken cancellationToken = default)
     {
+        using ApiSpanScope api = BeginApiSpan(nameof(CompactAsync));
         Verify.NotNull(request);
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
 
@@ -89,6 +90,7 @@ public sealed partial class MilvusClientV2
     /// </summary>
     public async Task<FlushResp> FlushAsync(FlushReq request, CancellationToken cancellationToken = default)
     {
+        using ApiSpanScope api = BeginApiSpan(nameof(FlushAsync));
         Verify.NotNull(request);
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
         Grpc.FlushRequest grpcRequest = request.ToGrpcFlushRequest();
@@ -187,6 +189,7 @@ public sealed partial class MilvusClientV2
     /// </summary>
     public async Task<FlushAllResp> FlushAllAsync(FlushAllReq request, CancellationToken cancellationToken = default)
     {
+        using ApiSpanScope api = BeginApiSpan(nameof(FlushAllAsync));
         Verify.NotNull(request);
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
         Grpc.FlushAllRequest grpcRequest = request.ToGrpcFlushAllRequest();
@@ -457,7 +460,7 @@ public sealed partial class MilvusClientV2
         {
             Grpc.GetReplicateInfoResponse response = await RetryPolicy.ExecuteAsync(
                 async innerCt => await GrpcClient.GetReplicateInfoAsync(
-                        grpcRequest, CreateCallOptions(innerCt)).ConfigureAwait(false),
+                        grpcRequest, CreateCallOptionsWithTrace(innerCt)).ConfigureAwait(false),
                 _retryConfig,
                 cancellationToken).ConfigureAwait(false);
             return GetReplicateInfoResp.FromGrpc(response);
@@ -569,6 +572,7 @@ public sealed partial class MilvusClientV2
     /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
     public async Task<OptimizeResp> OptimizeAsync(OptimizeReq request, CancellationToken cancellationToken = default)
     {
+        using ApiSpanScope api = BeginApiSpan(nameof(OptimizeAsync));
         Verify.NotNull(request);
         request.Validate();
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);

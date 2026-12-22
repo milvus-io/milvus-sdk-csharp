@@ -40,6 +40,7 @@ public sealed class QueryIterator : IAsyncEnumerable<IReadOnlyList<FieldData>>
         // recent enumeration's position.
         _position = new QueryIteratorPosition();
         return _client.QueryIteratorCoreAsync(_request, _clusterId, _position, cancellationToken)
+            .WithApiSpan(nameof(QueryIterator), cancellationToken)
             .GetAsyncEnumerator(cancellationToken);
     }
 

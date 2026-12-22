@@ -36,5 +36,7 @@ public sealed class SearchIterator : IAsyncEnumerable<SingleResult>
     /// <inheritdoc />
     public IAsyncEnumerator<SingleResult> GetAsyncEnumerator(
         CancellationToken cancellationToken = default)
-        => _client.SearchIteratorCoreAsync(_request, _clusterId, cancellationToken).GetAsyncEnumerator(cancellationToken);
+        => _client.SearchIteratorCoreAsync(_request, _clusterId, cancellationToken)
+            .WithApiSpan(nameof(SearchIterator), cancellationToken)
+            .GetAsyncEnumerator(cancellationToken);
 }
