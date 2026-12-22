@@ -68,6 +68,7 @@ underlying feature.
 | Example                 | Demonstrates                                                                 |
 |-------------------------|------------------------------------------------------------------------------|
 | `SimpleExample`         | End-to-end quickstart: connect, create a collection, create an index, insert, load, search, drop. |
+| `CalcDistanceExample`   | The `calc_distance` query param: a per-row distance/similarity column from `query()`, run over float, int8, fp16/bf16, binary and sparse vector fields, plus the expression-form reference and a query iterator. Requires the server to be fully upgraded with the calc_distance feature (milvus-io/milvus#54878); excluded from `run_examples.sh`. |
 | `GeneralExample`        | A broader tour: schema with several field types, insert, query, search, upsert, delete. |
 | `AddFieldExample`       | Evolving a collection's schema after creation: add a field (`AddCollectionFieldAsync`), insert rows that include it, drop a field (`DropCollectionFieldAsync`), add/drop a BM25 function field (`AddFunctionFieldAsync`/`DropFunctionFieldAsync`). |
 | `ArrayFieldExample`     | Array fields: schema with an int-array field, insert array rows, query them back. |
