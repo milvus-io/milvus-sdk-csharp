@@ -128,6 +128,47 @@ public class SessionApiTests
     }
 
     [Fact]
+    public async Task Session_execute_dql_routes_cluster_id_on_every_item()
+    {
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+        MilvusClientV2Session session = client.Session("cluster-a");
+
+        await session.ExecuteDqlAsync(
+            new ExecuteDqlReq
+            {
+                Requests =
+                [
+                    new SearchReq
+                    {
+                        CollectionName = "coll",
+                        VectorFieldName = "embedding",
+                        Vectors = new[] { new ReadOnlyMemory<float>(new[] { 1f, 2f, 3f, 4f }) },
+                        MetricType = MetricType.L2,
+                        Limit = 2
+                    },
+                    new SearchReq
+                    {
+                        CollectionName = "other",
+                        VectorFieldName = "embedding",
+                        Vectors = new[] { new ReadOnlyMemory<float>(new[] { 1f, 2f, 3f, 4f }) },
+                        MetricType = MetricType.L2,
+                        Limit = 2
+                    }
+                ]
+            },
+            TestContext.Current.CancellationToken);
+
+        var grpcRequest = Assert.IsType<Milvus.Client.Grpc.ExecuteDQLRequest>(server.Service.Requests["ExecuteDQL"]);
+        Assert.Equal(2, grpcRequest.Requests.Count);
+        foreach (Milvus.Client.Grpc.DQLRequest item in grpcRequest.Requests)
+        {
+            Dictionary<string, string> byKey = item.Search.SearchParams.ToDictionary(p => p.Key, p => p.Value);
+            Assert.Equal("cluster-a", byKey["cluster_id"]);
+        }
+    }
+
+    [Fact]
     public async Task Session_query_iterator_routes_with_cluster_id()
     {
         using var server = new MockMilvusServer();

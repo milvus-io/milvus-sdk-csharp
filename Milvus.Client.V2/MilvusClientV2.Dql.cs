@@ -58,6 +58,74 @@ public sealed partial class MilvusClientV2
     }
 
     /// <summary>
+    /// Executes an ordered batch of independent read-only DQL (search) requests in a single RPC, mirroring
+    /// pymilvus's <c>execute_dql</c> and the proto <c>ExecuteDQL</c>.
+    /// </summary>
+    /// <remarks>
+    /// The outer call fails when preparation fails or the outer ExecuteDQL call fails; per-item failures are
+    /// reported individually through <see cref="DqlResult.Error" /> so the remaining items still deliver their
+    /// results. Each request may target a different database (via <see cref="SearchReq.DatabaseName" />) and
+    /// collection, and keeps its own consistency settings. Requires a server supporting <c>ExecuteDQL</c>.
+    /// </remarks>
+    /// <param name="request">The batch request.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    public Task<ExecuteDqlResp> ExecuteDqlAsync(
+        ExecuteDqlReq request,
+        CancellationToken cancellationToken = default)
+        => ExecuteDqlCoreAsync(request, clusterId: null, cancellationToken);
+
+    internal async Task<ExecuteDqlResp> ExecuteDqlCoreAsync(
+        ExecuteDqlReq request,
+        string? clusterId,
+        CancellationToken cancellationToken)
+    {
+        using ApiSpanScope api = BeginApiSpan(nameof(ExecuteDqlAsync));
+        Verify.NotNull(request);
+
+        // Guard a null Requests list explicitly so it fails with the same ArgumentException as the rest of the
+        // batch validation instead of a bare NullReferenceException.
+        if (request.Requests is not { Count: > 0 })
+        {
+            throw new ArgumentException("Requests must contain at least one search request.", nameof(request));
+        }
+
+        if (request.TimeoutMs < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(request), request.TimeoutMs,
+                "TimeoutMs must be non-negative, or null to omit the execution budget.");
+        }
+
+        await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
+
+        var grpcRequest = new Grpc.ExecuteDQLRequest
+        {
+            MaxConcurrency = request.MaxConcurrency
+        };
+        if (request.TimeoutMs is { } timeoutMs)
+        {
+            grpcRequest.TimeoutMs = timeoutMs;
+        }
+
+        foreach (SearchReq searchRequest in request.Requests)
+        {
+            if (searchRequest is null)
+            {
+                throw new ArgumentException("Requests must not contain null entries.", nameof(request));
+            }
+
+            // Route each item to the session's target cluster (Zilliz Cloud global-cluster deployments) when a
+            // session drives the batch, mirroring Search/HybridSearch/Query/Get.
+            grpcRequest.Requests.Add(new Grpc.DQLRequest { Search = BuildSearchRequest(searchRequest, clusterId) });
+        }
+
+        Grpc.ExecuteDQLResponse response = await InvokeAsync(
+                GrpcClient.ExecuteDQLAsync, grpcRequest, static r => r.Status, cancellationToken, nameof(ExecuteDqlAsync))
+            .ConfigureAwait(false);
+
+        return ExecuteDqlResp.FromGrpc(response, request.Requests.Count);
+    }
+
+    /// <summary>
     /// Performs a hybrid search, combining the results of multiple ANN searches with a reranker.
     /// </summary>
     /// <param name="request">The hybrid search request.</param>
