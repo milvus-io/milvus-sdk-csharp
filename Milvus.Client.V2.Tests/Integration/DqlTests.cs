@@ -1,5 +1,7 @@
 using Xunit;
 
+using Google.Protobuf;
+
 using Milvus.Client.V2;
 using Milvus.Client.V2.Requests.Dml;
 using Milvus.Client.V2.Requests.Dql;
@@ -1828,6 +1830,200 @@ public class DqlTests
         // carry GuaranteeTimestamp == 100, not the client-side fallback timestamp.
         var grpcRequest = Assert.IsType<Milvus.Client.Grpc.QueryRequest>(server.Service.Requests["Query"]);
         Assert.Equal(100UL, grpcRequest.GuaranteeTimestamp);
+    }
+
+    [Fact]
+    public async Task Grep_forwards_query_scan_chain_and_query_params()
+    {
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+
+        QueryResp response = await client.GrepAsync(
+            "coll",
+            textField: "content",
+            args: "-i -e 'timeout'",
+            expression: "author == \"tolkien\"",
+            outputFields: new[] { "id", "title" },
+            limit: 50,
+            offset: 10,
+            matchField: "matches",
+            partitionName: "p1",
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.NotNull(response);
+        var grpcRequest = Assert.IsType<Milvus.Client.Grpc.QueryRequest>(server.Service.Requests["Query"]);
+        Assert.Equal("author == \"tolkien\"", grpcRequest.Expr);
+        Assert.Equal(new[] { "p1" }, grpcRequest.PartitionNames);
+        Assert.Equal(new[] { "id", "title" }, grpcRequest.OutputFields);
+        Dictionary<string, string> queryParams = grpcRequest.QueryParams.ToDictionary(p => p.Key, p => p.Value);
+        Assert.Equal("50", queryParams["limit"]);
+        Assert.Equal("10", queryParams["offset"]);
+
+        Milvus.Client.Grpc.FunctionChain chain = Assert.Single(grpcRequest.FunctionChains);
+        Assert.Equal(Milvus.Client.Grpc.FunctionChainStage.QueryScan, chain.Stage);
+        Assert.Equal("grep", chain.Name);
+        Assert.Equal(new[] { "matches" }, chain.OutputColumns);
+        Milvus.Client.Grpc.FunctionChainOp op = Assert.Single(chain.Ops);
+        Assert.Equal("grep", op.Op);
+        Assert.Equal(new[] { "content" }, op.Inputs);
+        Assert.Equal(new[] { "matches" }, op.Outputs);
+        Assert.Equal("-i -e 'timeout'", op.Params["arguments"].StringValue);
+    }
+
+    [Fact]
+    public async Task Query_forwards_function_chains()
+    {
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+
+        var chain = new FunctionChain
+        {
+            Stage = FunctionChainStage.QueryScan,
+            Name = "grep"
+        };
+        chain.OutputColumns.Add("matches");
+        chain.Ops.Add(FunctionChainOp.Grep("content", "-i", "matches"));
+
+        await client.QueryAsync(
+            new QueryReq
+            {
+                CollectionName = "coll",
+                Parameters = new QueryParameters { Limit = 10 },
+                FunctionChains = { chain }
+            },
+            TestContext.Current.CancellationToken);
+
+        var grpcRequest = Assert.IsType<Milvus.Client.Grpc.QueryRequest>(server.Service.Requests["Query"]);
+        Milvus.Client.Grpc.FunctionChain forwarded = Assert.Single(grpcRequest.FunctionChains);
+        Assert.Equal(Milvus.Client.Grpc.FunctionChainStage.QueryScan, forwarded.Stage);
+        Assert.Equal("grep", forwarded.Name);
+        Assert.Single(forwarded.Ops, op => op.Op == "grep");
+        Assert.Equal(new[] { "matches" }, forwarded.OutputColumns);
+    }
+
+    [Fact]
+    public async Task Query_rejects_function_chain_output_columns_without_named_query_scan()
+    {
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+
+        // Exporting output columns requires a named QUERY_SCAN chain (mirroring pymilvus's output_columns rule).
+        var chain = new FunctionChain
+        {
+            Stage = FunctionChainStage.L2Rerank,
+            Name = "foo"
+        };
+        chain.OutputColumns.Add("matches");
+
+        await Assert.ThrowsAsync<ArgumentException>(() => client.QueryAsync(
+            new QueryReq
+            {
+                CollectionName = "coll",
+                FunctionChains = { chain }
+            },
+            TestContext.Current.CancellationToken));
+
+        Assert.False(server.Service.Requests.ContainsKey("Query"));
+    }
+
+    [Fact]
+    public async Task Query_rejects_multiple_or_non_query_scan_function_chains()
+    {
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+
+        // QueryReq only supports a single QUERY_SCAN chain (mirroring pymilvus's query_request validation):
+        // a second chain, a rerank-staged chain, and an op-less chain are all rejected client-side.
+        var grepChain = new FunctionChain
+        {
+            Stage = FunctionChainStage.QueryScan,
+            Name = "grep"
+        };
+        grepChain.OutputColumns.Add("matches");
+        grepChain.Ops.Add(FunctionChainOp.Grep("content", "-i", "matches"));
+
+        var rerankChain = new FunctionChain { Stage = FunctionChainStage.L2Rerank, Name = "rerank" };
+        rerankChain.Ops.Add(FunctionChainOp.Limit(10));
+
+        // More than one chain.
+        await Assert.ThrowsAsync<ArgumentException>(() => client.QueryAsync(
+            new QueryReq
+            {
+                CollectionName = "coll",
+                FunctionChains = { grepChain, rerankChain }
+            },
+            TestContext.Current.CancellationToken));
+
+        // A non-QUERY_SCAN chain.
+        await Assert.ThrowsAsync<ArgumentException>(() => client.QueryAsync(
+            new QueryReq
+            {
+                CollectionName = "coll",
+                FunctionChains = { rerankChain }
+            },
+            TestContext.Current.CancellationToken));
+
+        // An op-less chain.
+        var opLess = new FunctionChain { Stage = FunctionChainStage.QueryScan, Name = "grep" };
+        await Assert.ThrowsAsync<ArgumentException>(() => client.QueryAsync(
+            new QueryReq
+            {
+                CollectionName = "coll",
+                FunctionChains = { opLess }
+            },
+            TestContext.Current.CancellationToken));
+
+        Assert.False(server.Service.Requests.ContainsKey("Query"));
+    }
+
+    [Fact]
+    public async Task Grep_rejects_blank_arguments()
+    {
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            client.GrepAsync("coll", "content", args: " ", cancellationToken: TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            client.GrepAsync("coll", " ", args: "-i", cancellationToken: TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            client.GrepAsync("", "content", args: "-i", cancellationToken: TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Grep_surfaces_exported_match_column_in_fields_data()
+    {
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+
+        // The proxy echoes the exported matchField (JSON) column: prove it surfaces in QueryResp.FieldsData so
+        // the request/response loop of the grep feature is closed end-to-end.
+        server.Service.QueryExtraFields =
+        [
+            new Grpc.FieldData
+            {
+                FieldName = "matches",
+                Type = Grpc.DataType.Json,
+                Scalars = new Grpc.ScalarField
+                {
+                    JsonData = new Grpc.JSONArray
+                    {
+                        Data = { ByteString.CopyFromUtf8("{\"content\":\"timeout\",\"line_number\":1}") }
+                    }
+                }
+            }
+        ];
+
+        QueryResp response = await client.GrepAsync(
+            "coll",
+            textField: "content",
+            args: "-i -e 'timeout'",
+            matchField: "matches",
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        var matches = Assert.IsType<FieldData<string>>(Assert.Single(response.FieldsData, f => f.FieldName == "matches"));
+        Assert.Equal(DataType.Json, matches.DataType);
+        Assert.Equal(new[] { "{\"content\":\"timeout\",\"line_number\":1}" }, matches.Data);
     }
 
     private static CollectionSchema BuildIteratorSchema()

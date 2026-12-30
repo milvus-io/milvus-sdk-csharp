@@ -35,6 +35,7 @@ internal static class Program
             [nameof(HybridSearchExample)] = HybridSearchExample.Run,
             [nameof(RankerExample)] = RankerExample.Run,
             [nameof(FunctionChainExample)] = FunctionChainExample.Run,
+            [nameof(GrepExample)] = GrepExample.Run,
             [nameof(TelemetryExample)] = TelemetryExample.Run,
             [nameof(OtelExample)] = OtelExample.Run,
             [nameof(IteratorQueryExample)] = IteratorQueryExample.Run,

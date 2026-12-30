@@ -75,6 +75,28 @@ public class SessionApiTests
     }
 
     [Fact]
+    public async Task Session_grep_routes_with_cluster_id()
+    {
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+        MilvusClientV2Session session = client.Session("cluster-a");
+
+        await session.GrepAsync(
+            "coll",
+            textField: "body",
+            args: "-i -e 'milvus'",
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        // Grep travels on the Query wire, so the cluster id lands in the query params.
+        var grpcRequest = Assert.IsType<Grpc.QueryRequest>(server.Service.Requests["Query"]);
+        var byKey = grpcRequest.QueryParams.ToDictionary(p => p.Key, p => p.Value);
+        Assert.Equal("cluster-a", byKey["cluster_id"]);
+
+        // The grep chain is forwarded too.
+        Assert.Single(grpcRequest.FunctionChains);
+    }
+
+    [Fact]
     public async Task Session_get_routes_with_cluster_id()
     {
         using var server = new MockMilvusServer();

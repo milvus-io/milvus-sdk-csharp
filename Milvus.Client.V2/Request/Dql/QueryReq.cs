@@ -47,6 +47,14 @@ public sealed class QueryReq
     /// </summary>
     public QueryParameters? Parameters { get; set; }
 
+    /// <summary>
+    /// Optional function chains applied to this query (e.g. a QueryScan grep chain), mirroring pymilvus's / the
+    /// Java SDK's <c>function_chains</c> and the proto <c>QueryRequest.function_chains</c>. At most one
+    /// QUERY_SCAN chain is supported; requires server support, older servers may ignore it. Exported
+    /// <c>output_columns</c> are returned alongside ordinary output fields.
+    /// </summary>
+    public IList<FunctionChain> FunctionChains { get; } = new List<FunctionChain>();
+
     internal Grpc.QueryRequest ToGrpcQueryRequest(string? primaryKeyField = null)
     {
         Verify.NotNullOrWhiteSpace(CollectionName);
@@ -185,6 +193,35 @@ public sealed class QueryReq
         }
 
         request.DbName = DatabaseName ?? "";
+
+        // Query-scan function chains are a single QUERY_SCAN-stage chain with at least one op, mirroring
+        // pymilvus's query_request validation (ParamError on more than one chain, a non-QUERY_SCAN chain, or an
+        // op-less chain). QueryReq chains run on query candidates, unlike the rerank chains carried by
+        // SearchReq, so a rerank-staged chain is rejected client-side here.
+        if (FunctionChains.Count > 1)
+        {
+            throw new ArgumentException("QueryReq.FunctionChains must contain at most one chain.");
+        }
+
+        foreach (FunctionChain chain in FunctionChains)
+        {
+            if (chain.Stage != FunctionChainStage.QueryScan)
+            {
+                throw new ArgumentException(
+                    "QueryReq.FunctionChains only supports the QueryScan stage (e.g. grep).");
+            }
+
+            if (chain.Ops.Count == 0)
+            {
+                throw new ArgumentException(
+                    "QueryReq.FunctionChains must contain at least one operation.");
+            }
+        }
+
+        foreach (FunctionChain chain in FunctionChains)
+        {
+            request.FunctionChains.Add(chain.ToGrpc());
+        }
 
         if (!string.IsNullOrEmpty(RlsPrincipal))
         {

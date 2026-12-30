@@ -309,6 +309,124 @@ public sealed partial class MilvusClientV2
     }
 
     /// <summary>
+    /// Matches a VarChar/Text field using a QueryScan grep function chain, returning query rows augmented with a
+    /// <paramref name="matchField" /> column of matching-line details. Mirrors pymilvus's <c>grep</c>.
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="args" /> is an rg-style argument string (for example <c>-i -e 'timeout'</c>) forwarded
+    /// unchanged; the server validates the supported flags and patterns. <paramref name="expression" /> is a
+    /// query filter selecting candidate documents, and <paramref name="limit" />/<paramref name="offset" />
+    /// page matching documents (not matching lines). The <paramref name="matchField" /> column carries the
+    /// matching-line details as a JSON string per row (with <c>content</c>, <c>line_number</c>,
+    /// <c>line_start_offset</c>, <c>starts</c> and <c>ends</c>), surfaced through
+    /// <see cref="QueryResp.FieldsData" /> as a <see cref="FieldData{T}" /> of
+    /// <see cref="DataType.Json" /> that callers parse; it must not collide with a collection or system field.
+    /// Requires a server supporting QueryScan; older servers may ignore the chain.
+    /// <para>
+    /// Unlike pymilvus's <c>grep</c> and the Java SDK's <c>FunctionChainBuilder.grep</c>, which forward an
+    /// empty/whitespace argument string to the server, this facade rejects blank <paramref name="args" />
+    /// client-side with an <see cref="ArgumentException" />. An empty rg argument string has no meaningful
+    /// pattern to match, so the stricter guard is an intentional deviation from the mirror contract.
+    /// </para>
+    /// <para>
+    /// This facade covers the common single-partition grep case. Grep across multiple partitions, or with a
+    /// specific consistency level, timezone, filter-template or RLS options, requires the general
+    /// <c>QueryReq</c> path with a <see cref="FunctionChain" /> in <c>QueryReq.FunctionChains</c> (mirroring the
+    /// full-option surface that pymilvus's kwargs and the Java <c>GrepReq</c> expose).
+    /// </para>
+    /// </remarks>
+    /// <param name="collectionName">Collection to query.</param>
+    /// <param name="textField">VarChar/Text field to match.</param>
+    /// <param name="args">Raw rg-style arguments, for example <c>-i -e 'timeout'</c>.</param>
+    /// <param name="expression">Query expression selecting candidate documents.</param>
+    /// <param name="outputFields">Ordinary fields to return. When empty, the query's default projection applies.</param>
+    /// <param name="limit">Maximum number of matching documents to return, not matching lines.</param>
+    /// <param name="offset">Number of matching documents to skip.</param>
+    /// <param name="matchField">Result column for matching-line details.</param>
+    /// <param name="partitionName">An optional partition to query.</param>
+    /// <param name="databaseName">An optional database name to operate on.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    public Task<QueryResp> GrepAsync(
+        string collectionName,
+        string textField,
+        string args,
+        string? expression = null,
+        IReadOnlyList<string>? outputFields = null,
+        int limit = 100,
+        int offset = 0,
+        string matchField = "matches",
+        string? partitionName = null,
+        string? databaseName = null,
+        CancellationToken cancellationToken = default)
+        => GrepCoreAsync(collectionName, textField, args, expression, outputFields, limit, offset,
+            matchField, partitionName, databaseName, clusterId: null, cancellationToken);
+
+    internal async Task<QueryResp> GrepCoreAsync(
+        string collectionName,
+        string textField,
+        string args,
+        string? expression,
+        IReadOnlyList<string>? outputFields,
+        int limit,
+        int offset,
+        string matchField,
+        string? partitionName,
+        string? databaseName,
+        string? clusterId,
+        CancellationToken cancellationToken)
+    {
+        // Begin a top-level API span so OpenTelemetry consumers see a milvus.api=true span for the whole grep
+        // call (query-like APIs such as QueryAsync/GetAsync do the same), not just the internal Query RPC child span.
+        using ApiSpanScope api = BeginApiSpan(nameof(GrepAsync));
+
+        Verify.NotNullOrWhiteSpace(collectionName);
+        Verify.NotNullOrWhiteSpace(textField);
+        Verify.NotNullOrWhiteSpace(args);
+        Verify.NotNullOrWhiteSpace(matchField);
+
+        // A named QUERY_SCAN chain that filters the text field and exports the matching-line details column,
+        // mirroring pymilvus's _prepare_grep_chain.
+        var chain = new FunctionChain
+        {
+            Stage = FunctionChainStage.QueryScan,
+            Name = "grep"
+        };
+        chain.OutputColumns.Add(matchField);
+        chain.Ops.Add(FunctionChainOp.Grep(textField, args, matchField));
+
+        var queryParameters = new QueryParameters
+        {
+            Limit = limit,
+            Offset = offset
+        };
+        if (outputFields is { Count: > 0 })
+        {
+            foreach (string field in outputFields)
+            {
+                queryParameters.OutputFields.Add(field);
+            }
+        }
+
+        if (partitionName is { Length: > 0 })
+        {
+            queryParameters.PartitionNames.Add(partitionName);
+        }
+
+        var queryReq = new QueryReq
+        {
+            CollectionName = collectionName,
+            DatabaseName = databaseName,
+            Expression = expression ?? "",
+            Parameters = queryParameters
+        };
+        queryReq.FunctionChains.Add(chain);
+
+        // Route the grep query to the session's target cluster (Zilliz Cloud global-cluster deployments) when a
+        // session drives the call, mirroring Query/Get/Search.
+        return await QueryCoreAsync(queryReq, clusterId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Fetches rows by primary key.
     /// </summary>
     /// <param name="request">The get request.</param>

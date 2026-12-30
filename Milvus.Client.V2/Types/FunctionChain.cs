@@ -43,7 +43,13 @@ public enum FunctionChainStage
     /// <summary>
     /// The chain runs after all reranking.
     /// </summary>
-    PostProcess = 6
+    PostProcess = 6,
+
+    /// <summary>
+    /// The chain runs on query candidates before final pagination and projection (per-segment query candidate
+    /// processing after visibility/predicates). Used by query-scan features such as grep.
+    /// </summary>
+    QueryScan = 7
 }
 
 /// <summary>
@@ -252,6 +258,12 @@ public sealed class FunctionChainOp
     public const string OpLimit = "limit";
 
     /// <summary>
+    /// The <c>grep</c> operation, which filters query candidates by matching a VarChar/Text field with an
+    /// rg-style pattern.
+    /// </summary>
+    public const string OpGrep = "grep";
+
+    /// <summary>
     /// The server-recognized operation name.
     /// </summary>
     public string Op { get; set; } = "";
@@ -354,12 +366,39 @@ public sealed class FunctionChainOp
         op.Params["offset"] = FunctionParamValue.From((long)offset);
         return op;
     }
+
+    /// <summary>
+    /// Creates a <c>grep</c> operation filtering query candidates by matching the <paramref name="field" />
+    /// (a VarChar/Text column) against an rg-style pattern. <paramref name="arguments" /> is an rg-style
+    /// argument string (for example <c>-i -e 'timeout'</c>) forwarded unchanged; the server validates the
+    /// supported flags and patterns. <paramref name="output" /> names the result column carrying the
+    /// matching-line details, which must be exported through <see cref="FunctionChain.OutputColumns" /> to be
+    /// returned. Mirrors pymilvus's <c>FunctionChain.grep</c>.
+    /// </summary>
+    /// <remarks>
+    /// Unlike pymilvus and the Java SDK, which forward an empty/whitespace argument string to the server,
+    /// this factory rejects blank <paramref name="arguments" /> client-side (an empty rg argument string has
+    /// no meaningful pattern to match), an intentional deviation from the mirror contract.
+    /// </remarks>
+    public static FunctionChainOp Grep(string field, string arguments, string output)
+    {
+        Verify.NotNullOrWhiteSpace(field);
+        Verify.NotNullOrWhiteSpace(arguments);
+        Verify.NotNullOrWhiteSpace(output);
+        var op = new FunctionChainOp { Op = OpGrep };
+        op.Inputs.Add(field);
+        op.Outputs.Add(output);
+        op.Params["arguments"] = FunctionParamValue.From(arguments);
+        return op;
+    }
 }
 
 /// <summary>
 /// An ordered rerank/refine plan applied to search results, mirroring pymilvus's / the Java SDK's
-/// <c>FunctionChain</c>: a chain composes <see cref="FunctionChainOp.Map" />, <see cref="FunctionChainOp.Sort" />
-/// and <see cref="FunctionChainOp.Limit" /> operations and serializes to the gRPC <c>FunctionChain</c> message.
+/// <c>FunctionChain</c>: a chain composes <see cref="FunctionChainOp.Map" />, <see cref="FunctionChainOp.Sort" />,
+/// <see cref="FunctionChainOp.Limit" /> and, on the <see cref="FunctionChainStage.QueryScan" /> stage,
+/// <see cref="FunctionChainOp.Grep" /> operations, and serializes to the gRPC <c>FunctionChain</c> message.
+/// QueryScan-stage chains can also export additional result columns through <see cref="OutputColumns" />.
 /// </summary>
 /// <example>
 /// <code>
@@ -398,6 +437,14 @@ public sealed class FunctionChain
     /// </summary>
     public IList<FunctionChainOp> Ops { get; } = new List<FunctionChainOp>();
 
+    /// <summary>
+    /// The QueryScan-stage result columns to export alongside ordinary output fields (e.g. a grep chain's
+    /// matching-line details). Names must be unique and available at the end of the chain; empty means no
+    /// exported values. Exporting columns requires a non-empty <see cref="Name" /> and the
+    /// <see cref="FunctionChainStage.QueryScan" /> stage, mirroring pymilvus's <c>output_columns</c>.
+    /// </summary>
+    public IList<string> OutputColumns { get; } = new List<string>();
+
     internal Grpc.FunctionChain ToGrpc()
     {
         // Mirror java's "stage is required" (and pymilvus's valid-stage check): a chain whose stage was left at
@@ -408,12 +455,55 @@ public sealed class FunctionChain
                 "FunctionChain.Stage must be set to a non-unspecified stage (e.g. L2Rerank).", nameof(Stage));
         }
 
+        // Exporting columns requires a named QUERY_SCAN chain (mirroring pymilvus's output_columns rule), and
+        // pymilvus also rejects empty/duplicate column names and the reserved "_original_idx" name.
+        if (OutputColumns.Count > 0)
+        {
+            if (Stage != FunctionChainStage.QueryScan || string.IsNullOrEmpty(Name))
+            {
+                throw new ArgumentException(
+                    "FunctionChain.OutputColumns requires the QueryScan stage and a non-empty Name.", nameof(OutputColumns));
+            }
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string column in OutputColumns)
+            {
+                if (string.IsNullOrWhiteSpace(column))
+                {
+                    throw new ArgumentException(
+                        "FunctionChain.OutputColumns must not contain empty column names.", nameof(OutputColumns));
+                }
+
+                if (column == "_original_idx")
+                {
+                    throw new ArgumentException(
+                        "FunctionChain.OutputColumns contains the reserved name: _original_idx.", nameof(OutputColumns));
+                }
+
+                if (!seen.Add(column))
+                {
+                    throw new ArgumentException(
+                        $"FunctionChain.OutputColumns must be unique; '{column}' appears more than once.", nameof(OutputColumns));
+                }
+            }
+        }
+
+        // A grep op runs in the QUERY_SCAN stage only (mirroring pymilvus's FunctionChain.grep, which raises
+        // ParamError unless the chain stage is QueryScan). Enforce this here regardless of whether columns are
+        // exported, so a mis-staged grep chain fails client-side instead of reaching the server.
+        if (Ops.Any(op => op.Op == FunctionChainOp.OpGrep) && Stage != FunctionChainStage.QueryScan)
+        {
+            throw new ArgumentException(
+                "FunctionChain.Ops contains a grep op, which requires the QueryScan stage.", nameof(Ops));
+        }
+
         var grpc = new Grpc.FunctionChain { Name = Name, Stage = (Grpc.FunctionChainStage)(int)Stage };
         foreach (FunctionChainOp op in Ops)
         {
             grpc.Ops.Add(op.ToGrpc());
         }
 
+        grpc.OutputColumns.AddRange(OutputColumns);
         return grpc;
     }
 }
