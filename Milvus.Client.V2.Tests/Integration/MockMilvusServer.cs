@@ -728,6 +728,13 @@ internal sealed class MockMilvusService : MilvusService.MilvusServiceBase
     /// </summary>
     public IReadOnlyList<Grpc.FieldData>? QueryElementExtraFields { get; set; }
 
+    /// <summary>
+    /// Additional <see cref="Grpc.FieldData" /> columns appended to every ordinary (non-element-filter,
+    /// non-string-pk) query response, used to prove response columns (e.g. a grep <c>matches</c> JSON column)
+    /// surface in <c>QueryResp.FieldsData</c>.
+    /// </summary>
+    public IReadOnlyList<Grpc.FieldData>? QueryExtraFields { get; set; }
+
     public override Task<QueryResults> Query(QueryRequest request, ServerCallContext context)
     {
         Record(nameof(Query), request);
@@ -830,6 +837,14 @@ internal sealed class MockMilvusService : MilvusService.MilvusServiceBase
         }
 
         results.FieldsData.Add(idField);
+        if (QueryExtraFields is { } queryExtraFields)
+        {
+            foreach (Grpc.FieldData extra in queryExtraFields)
+            {
+                results.FieldsData.Add(extra);
+            }
+        }
+
         return Task.FromResult(results);
     }
 

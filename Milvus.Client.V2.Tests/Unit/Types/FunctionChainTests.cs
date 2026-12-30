@@ -103,4 +103,79 @@ public class FunctionChainTests
         Assert.Equal("rerank", grpc.Name);
         Assert.Equal("limit", Assert.Single(grpc.Ops).Op);
     }
+
+    [Fact]
+    public void FunctionChainOp_Grep_builds_op_inputs_outputs_and_arguments()
+    {
+        Grpc.FunctionChainOp grpc = FunctionChainOp.Grep("content", "-i -e 'timeout'", "matches").ToGrpc();
+
+        Assert.Equal("grep", grpc.Op);
+        Assert.Equal(new[] { "content" }, grpc.Inputs);
+        Assert.Equal(new[] { "matches" }, grpc.Outputs);
+        Assert.Equal("-i -e 'timeout'", grpc.Params["arguments"].StringValue);
+    }
+
+    [Fact]
+    public void FunctionChainOp_Grep_rejects_blank_inputs()
+    {
+        Assert.Throws<ArgumentException>(() => FunctionChainOp.Grep(" ", "-i", "matches"));
+        Assert.Throws<ArgumentException>(() => FunctionChainOp.Grep("content", " ", "matches"));
+        Assert.Throws<ArgumentException>(() => FunctionChainOp.Grep("content", "-i", " "));
+    }
+
+    [Fact]
+    public void FunctionChain_maps_query_scan_output_columns()
+    {
+        var chain = new FunctionChain
+        {
+            Stage = FunctionChainStage.QueryScan,
+            Name = "grep",
+            Ops = { FunctionChainOp.Grep("content", "-i", "matches") }
+        };
+        chain.OutputColumns.Add("matches");
+
+        Grpc.FunctionChain grpc = chain.ToGrpc();
+
+        Assert.Equal(Grpc.FunctionChainStage.QueryScan, grpc.Stage);
+        Assert.Equal(new[] { "matches" }, grpc.OutputColumns);
+    }
+
+    [Fact]
+    public void FunctionChain_rejects_output_columns_without_named_query_scan()
+    {
+        var chain = new FunctionChain { Stage = FunctionChainStage.L2Rerank, Name = "foo" };
+        chain.OutputColumns.Add("matches");
+        Assert.Throws<ArgumentException>(() => chain.ToGrpc());
+
+        var unnamed = new FunctionChain { Stage = FunctionChainStage.QueryScan };
+        unnamed.OutputColumns.Add("matches");
+        Assert.Throws<ArgumentException>(() => unnamed.ToGrpc());
+    }
+
+    [Fact]
+    public void FunctionChain_rejects_empty_duplicate_and_reserved_output_columns()
+    {
+        var empty = new FunctionChain { Stage = FunctionChainStage.QueryScan, Name = "grep" };
+        empty.OutputColumns.Add(" ");
+        Assert.Throws<ArgumentException>(() => empty.ToGrpc());
+
+        var duplicate = new FunctionChain { Stage = FunctionChainStage.QueryScan, Name = "grep" };
+        duplicate.OutputColumns.Add("matches");
+        duplicate.OutputColumns.Add("matches");
+        Assert.Throws<ArgumentException>(() => duplicate.ToGrpc());
+
+        var reserved = new FunctionChain { Stage = FunctionChainStage.QueryScan, Name = "grep" };
+        reserved.OutputColumns.Add("_original_idx");
+        Assert.Throws<ArgumentException>(() => reserved.ToGrpc());
+    }
+
+    [Fact]
+    public void FunctionChain_rejects_grep_op_outside_query_scan_stage()
+    {
+        // A grep op requires the QUERY_SCAN stage even when no output columns are exported (mirroring
+        // pymilvus's ParamError for a non-QueryScan grep chain).
+        var rerank = new FunctionChain { Stage = FunctionChainStage.L2Rerank, Name = "grep" };
+        rerank.Ops.Add(FunctionChainOp.Grep("content", "-i", "matches"));
+        Assert.Throws<ArgumentException>(() => rerank.ToGrpc());
+    }
 }

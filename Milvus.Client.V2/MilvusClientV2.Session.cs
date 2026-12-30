@@ -15,7 +15,8 @@ public sealed partial class MilvusClientV2
     /// <para>
     /// A session is a lightweight view of this client that exposes only the DQL query interfaces
     /// (<see cref="MilvusClientV2Session.SearchAsync" />, <see cref="MilvusClientV2Session.HybridSearchAsync" />,
-    /// <see cref="MilvusClientV2Session.QueryAsync" />, <see cref="MilvusClientV2Session.GetAsync" />,
+    /// <see cref="MilvusClientV2Session.GrepAsync" />, <see cref="MilvusClientV2Session.QueryAsync" />,
+    /// <see cref="MilvusClientV2Session.GetAsync" />,
     /// <see cref="MilvusClientV2Session.QueryIteratorAsync" /> and
     /// <see cref="MilvusClientV2Session.SearchIteratorAsync" />). Every DQL request issued through the session
     /// carries the bound <c>cluster_id</c> as a search/query/rank parameter, so the request is routed to the
@@ -109,6 +110,41 @@ public sealed class MilvusClientV2Session
     {
         EnsureOpen();
         return await _parent.QueryCoreAsync(request, ClusterId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Matches a VarChar/Text field using a QueryScan grep function chain on the bound cluster. See
+    /// <see cref="MilvusClientV2.GrepAsync" />.
+    /// </summary>
+    /// <param name="collectionName">Collection to query.</param>
+    /// <param name="textField">VarChar/Text field to match.</param>
+    /// <param name="args">Raw rg-style arguments, for example <c>-i -e 'timeout'</c>.</param>
+    /// <param name="expression">Query expression selecting candidate documents.</param>
+    /// <param name="outputFields">Ordinary fields to return. When empty, the query's default projection applies.</param>
+    /// <param name="limit">Maximum number of matching documents to return, not matching lines.</param>
+    /// <param name="offset">Number of matching documents to skip.</param>
+    /// <param name="matchField">Result column for matching-line details.</param>
+    /// <param name="partitionName">An optional partition to query.</param>
+    /// <param name="databaseName">An optional database name to operate on.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    public async Task<QueryResp> GrepAsync(
+        string collectionName,
+        string textField,
+        string args,
+        string? expression = null,
+        IReadOnlyList<string>? outputFields = null,
+        int limit = 100,
+        int offset = 0,
+        string matchField = "matches",
+        string? partitionName = null,
+        string? databaseName = null,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureOpen();
+        return await _parent.GrepCoreAsync(
+                collectionName, textField, args, expression, outputFields, limit, offset,
+                matchField, partitionName, databaseName, ClusterId, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
