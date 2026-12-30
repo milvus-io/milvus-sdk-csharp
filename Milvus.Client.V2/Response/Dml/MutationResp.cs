@@ -88,7 +88,10 @@ public sealed class MutationResp
     /// <summary>
     /// The zero-based indexes of the rows that were successfully written, or <c>null</c> when the server
     /// reports no partial-failure information. For a fully successful insert/upsert this is typically
-    /// <c>[0..rowCount-1]</c>.
+    /// <c>[0..rowCount-1]</c>. For a conditional upsert (a request with a <see cref="Requests.Dml.UpsertReq.WriteCondition" />),
+    /// only the rows that pass the condition appear here, aligned with <see cref="LongIds" />/<see cref="StringIds" />;
+    /// an all-skipped batch surfaces as <c>null</c> because protobuf repeated fields do not distinguish an empty
+    /// list from an absent one — combine it with <see cref="UpsertCount" /> (0) to detect that case.
     /// </summary>
     public IReadOnlyList<long>? SuccessIndex { get; }
 

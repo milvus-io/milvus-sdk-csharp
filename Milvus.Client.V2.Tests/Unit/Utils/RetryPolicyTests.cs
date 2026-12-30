@@ -1,5 +1,7 @@
 using Xunit;
 
+using Grpc.Core;
+
 using Milvus.Client.V2.Types;
 using Milvus.Client.V2.Utils;
 
@@ -115,5 +117,53 @@ public class RetryPolicyTests
                 onRetryableAttempt: _ => throw new Xunit.Sdk.XunitException("must not be notified")));
 
         Assert.Equal(1, attempts);
+    }
+
+    [Fact]
+    public void IsRetryable_disables_transport_retry_but_keeps_rate_limit()
+    {
+        // RetryOnTransportError=false (used for conditional writes) must suppress the RpcException (transport)
+        // retry branch while retaining the admission-level RateLimit retry.
+        var noTransport = new RetryConfig { RetryOnTransportError = false, RetryOnRateLimit = true };
+
+        Assert.False(RetryPolicy.IsRetryable(
+            new RpcException(new Status(StatusCode.Unavailable, "unavailable")), noTransport));
+        Assert.True(RetryPolicy.IsRetryable(
+            new MilvusException(MilvusErrorCode.RateLimit, "rate limited"), noTransport));
+
+        // The default config keeps the transport retry.
+        Assert.True(RetryPolicy.IsRetryable(
+            new RpcException(new Status(StatusCode.Unavailable, "unavailable")), new RetryConfig()));
+    }
+
+    [Fact]
+    public void Clone_preserves_every_property()
+    {
+        // MemberwiseClone-based Clone must carry every property (present and future) into the per-call copy
+        // used by the conditional-write retry override.
+        var source = new RetryConfig
+        {
+            MaxRetryTimes = 9,
+            InitialBackOff = TimeSpan.FromSeconds(1),
+            MaxBackOff = TimeSpan.FromSeconds(30),
+            BackOffMultiplier = 2,
+            RetryOnRateLimit = false,
+            RetryOnTransportError = false,
+            MaxRetryTimeout = TimeSpan.FromSeconds(60)
+        };
+
+        RetryConfig clone = source.Clone();
+
+        Assert.Equal(9, clone.MaxRetryTimes);
+        Assert.Equal(TimeSpan.FromSeconds(1), clone.InitialBackOff);
+        Assert.Equal(TimeSpan.FromSeconds(30), clone.MaxBackOff);
+        Assert.Equal(2, clone.BackOffMultiplier);
+        Assert.False(clone.RetryOnRateLimit);
+        Assert.False(clone.RetryOnTransportError);
+        Assert.Equal(TimeSpan.FromSeconds(60), clone.MaxRetryTimeout);
+
+        // Flipping the transport flag on the clone must not mutate the source policy.
+        clone.RetryOnTransportError = true;
+        Assert.False(source.RetryOnTransportError);
     }
 }

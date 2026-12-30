@@ -32,10 +32,26 @@ public sealed class RetryConfig
     public bool RetryOnRateLimit { get; set; } = true;
 
     /// <summary>
+    /// Whether to retry transport-level failures (a gRPC <c>RpcException</c> that is not on the
+    /// non-retryable blacklist, e.g. <c>Unavailable</c>). Defaults to <c>true</c>. Set to <c>false</c> for
+    /// conditional writes whose replay after the RPC was sent could apply the write twice (a transport error
+    /// must then be terminal), while the admission-level <see cref="RetryOnRateLimit" /> retry is retained.
+    /// </summary>
+    public bool RetryOnTransportError { get; set; } = true;
+
+    /// <summary>
     /// An optional overall timeout for the whole retry loop. <c>null</c> (or <c>TimeSpan.Zero</c>, mirroring the
     /// Java SDK's default of 0) means no overall cap; only <see cref="MaxRetryTimes" /> applies.
     /// </summary>
     public TimeSpan? MaxRetryTimeout { get; set; }
+
+    /// <summary>
+    /// Returns a copy of this configuration with every property preserved, so a per-call override can
+    /// flip a single flag without losing any other (present or future) user setting. Uses
+    /// <see cref="object.MemberwiseClone" /> (a trimming-safe runtime intrinsic, not reflection) so a
+    /// property added to this class is carried into the copy automatically.
+    /// </summary>
+    internal RetryConfig Clone() => (RetryConfig)MemberwiseClone();
 
     // Validates the retry configuration, mirroring the Java SDK's RetryConfig builder rules
     // (non-negative backoffs, multiplier >= 1, at least one retry). Called from the client constructor.

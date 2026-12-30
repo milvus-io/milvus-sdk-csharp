@@ -9,6 +9,17 @@ namespace Milvus.Client.V2;
 
 public sealed partial class MilvusClientV2
 {
+    // Builds a per-call retry config for conditional writes: a write_condition makes the write conditional on
+    // the stored version column, so a replay of the RPC after it was sent could apply the write twice (e.g.
+    // allocate a fresh AutoID PK and insert a duplicate row). It clones the client's configured retry policy and
+    // only flips the transport-level (RpcException) retry off — the admission-level RateLimit retry and all
+    // other user settings (MaxRetryTimes, backoff, RetryOnRateLimit, MaxRetryTimeout) are preserved.
+    private RetryConfig WithNoTransportRetry()
+    {
+        RetryConfig clone = _retryConfig.Clone();
+        clone.RetryOnTransportError = false;
+        return clone;
+    }
     /// <summary>
     /// Inserts rows into a collection, recording the mutation timestamp for Session consistency
     /// (see design doc §5.1.2).
@@ -166,18 +177,48 @@ public sealed partial class MilvusClientV2
 
         request.SchemaTimestamp = description.UpdateTimestamp;
 
-        // A partial upsert is expressed either via the explicit flag or by any non-Replace FieldOps entry (the
-        // wire treats the latter as PartialUpdate too, see UpsertReq.ToGrpcUpsertRequest); use the effective flag
-        // for client-side validation so a FieldOps-based partial upsert that omits required fields is accepted.
+        // Guard malformed FieldOps entries here (before the effectivePartialUpdate scan and
+        // ValidateWriteConditionData below), mirroring the ToGrpcUpsertRequest guard, so a null entry surfaces
+        // as a clear ArgumentException instead of a raw NullReferenceException.
+        request.ValidateFieldOps();
+
+        // A write_condition implies a partial update regardless of the explicit flag (mirroring pymilvus), so
+        // the effective flag drives the schema-aware validation exactly like a FieldOps-based partial upsert.
         bool effectivePartialUpdate = request.PartialUpdate
-            || request.FieldOps.Any(op => op.OpType != FieldPartialUpdateOpType.Replace);
+            || request.FieldOps.Any(op => op.OpType != FieldPartialUpdateOpType.Replace)
+            || request.WriteCondition is not null;
+
+        // The write-condition version column must exist in the described schema. A cached schema can be stale
+        // (e.g. the version column was just added), so mirror pymilvus's retry_on_schema_mismatch recovery on
+        // a client-side miss: invalidate the cache and re-describe once before failing.
+        if (request.WriteCondition is { } writeCondition)
+        {
+            description = await ValidateWriteConditionSchemaAsync(
+                    request, writeCondition, description, allowRetry, cancellationToken)
+                .ConfigureAwait(false);
+            request.SchemaTimestamp = description.UpdateTimestamp;
+        }
+
         ApplyRowData(request, description.Schema, isUpsert: true, isPartialUpdate: effectivePartialUpdate);
         ValidateDataAgainstSchema(request.ColumnsData, description.Schema, isUpsert: true, isPartialUpdate: effectivePartialUpdate);
+        if (request.WriteCondition is { } condition)
+        {
+            ValidateWriteConditionData(request, condition);
+        }
+
         Grpc.UpsertRequest grpcRequest = request.ToGrpcUpsertRequest();
         try
         {
+            // A write_condition makes the write conditional on the stored version column, so a transport-level
+            // replay after the RPC was sent could apply the write twice (e.g. allocate a fresh AutoID PK and
+            // insert a duplicate row). The conditional-write design treats errors after the request is sent as
+            // terminal: disable the transport retry and the global-cluster routing retry (both replay the whole
+            // RPC), while preserving the user's full retry policy for the retained RateLimit retry.
+            bool conditionalWrite = request.WriteCondition is not null;
+            RetryConfig? retryConfig = conditionalWrite ? WithNoTransportRetry() : null;
             Grpc.MutationResult response = await InvokeAsync(
-                    GrpcClient.UpsertAsync, grpcRequest, static r => r.Status, cancellationToken)
+                    GrpcClient.UpsertAsync, grpcRequest, static r => r.Status, cancellationToken,
+                    retryConfig: retryConfig, extraRetryable: conditionalWrite ? static _ => false : null)
                 .ConfigureAwait(false);
 
             CollectionTsCache.Instance.Set(_endpoint, databaseName, request.CollectionName, unchecked((long)response.Timestamp));
@@ -269,6 +310,87 @@ public sealed partial class MilvusClientV2
             request.ColumnsData = RowDataConverter.ConvertRows(
                 request.RowsData, schema, isUpsert, isPartialUpdate, request.FieldOps);
             request.RowsData = Array.Empty<IDictionary<string, object?>>();
+        }
+    }
+
+    // Ensures the write-condition version column exists in the described schema and satisfies the proto's
+    // field constraints. A cached schema may be stale (e.g. the column was just added to the collection), so on
+    // the first miss this invalidates the schema cache and re-describes once before failing — mirroring pymilvus,
+    // which raises DataNotMatchException so its schema-refresh retry recovers. Returns the (possibly refreshed)
+    // description.
+    private async Task<DescribeCollectionResp> ValidateWriteConditionSchemaAsync(
+        UpsertReq request, WriteCondition condition, DescribeCollectionResp description,
+        bool allowRetry, CancellationToken cancellationToken)
+    {
+        FieldSchema? field = description.Schema.Fields.FirstOrDefault(f => f.Name == condition.Field);
+        if (field is null)
+        {
+            if (allowRetry)
+            {
+                SchemaCache.Instance.Invalidate(_endpoint, ResolveDatabaseName(request.DatabaseName), request.CollectionName);
+                description = await DescribeCollectionAsync(
+                    new Requests.Collection.DescribeCollectionReq
+                    {
+                        DatabaseName = request.DatabaseName,
+                        CollectionName = request.CollectionName
+                    },
+                    cancellationToken).ConfigureAwait(false);
+
+                field = description.Schema.Fields.FirstOrDefault(f => f.Name == condition.Field);
+            }
+
+            if (field is null)
+            {
+                throw new ArgumentException(
+                    $"write_condition field '{condition.Field}' is absent from the schema of collection '{request.CollectionName}'.",
+                    nameof(request));
+            }
+        }
+
+        ValidateWriteConditionField(field, condition);
+        return description;
+    }
+
+    // Enforces the proto's WriteCondition.Field constraints client-side, mirroring the schema-aware validation
+    // posture used elsewhere in the SDK: the version column must be an ordinary Int8/Int16/Int32/Int64 scalar
+    // that is not a primary key, partition key, clustering key or dynamic field. Struct sub-fields are already
+    // excluded because they live under StructFields, not the top-level Fields scanned above.
+    private static void ValidateWriteConditionField(FieldSchema field, WriteCondition condition)
+    {
+        bool validType = field.DataType is DataType.Int8 or DataType.Int16 or DataType.Int32 or DataType.Int64;
+        if (field.IsPrimaryKey || field.IsPartitionKey || field.IsClusteringKey || field.IsDynamic || !validType)
+        {
+            throw new ArgumentException(
+                $"write_condition field '{condition.Field}' must be an ordinary Int8/Int16/Int32/Int64 scalar " +
+                "column that is not a primary key, partition key, clustering key or dynamic field.",
+                nameof(condition));
+        }
+    }
+
+    // Validates the write-condition inputs against the (already converted) columnar data, mirroring pymilvus's
+    // _apply_write_condition: the version column must be supplied, and field_ops must stay compatible with the
+    // comparison (GTE permits only REPLACE everywhere; the version field itself permits only REPLACE).
+    private static void ValidateWriteConditionData(UpsertReq request, WriteCondition condition)
+    {
+        if (!request.ColumnsData.Any(f => f.FieldName == condition.Field))
+        {
+            throw new ArgumentException(
+                $"write_condition version column '{condition.Field}' must be supplied in the upsert data.",
+                nameof(request));
+        }
+
+        foreach (FieldPartialUpdateOp op in request.FieldOps)
+        {
+            if (op.OpType != FieldPartialUpdateOpType.Replace
+                && (op.FieldName == condition.Field || condition.Op == WriteConditionOp.Gte))
+            {
+                throw new ArgumentException(
+                    "write_condition is incompatible with the supplied field_ops: the version field permits only " +
+                    "REPLACE" + (condition.Op == WriteConditionOp.Gte
+                        ? " and a GTE condition permits only REPLACE on every field."
+                        : "."),
+                    nameof(request));
+            }
         }
     }
 

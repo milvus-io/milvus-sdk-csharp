@@ -69,6 +69,14 @@ public sealed class UpsertReq
     public IReadOnlyList<FieldPartialUpdateOp> FieldOps { get; set; } = Array.Empty<FieldPartialUpdateOp>();
 
     /// <summary>
+    /// An optional row-level version comparison. When set, the upsert only writes a row whose stored value
+    /// of <see cref="WriteCondition.Field" /> satisfies the comparison, and it implies
+    /// <see cref="PartialUpdate" />. Only rows that pass the condition appear in the response's
+    /// <see cref="Responses.Dml.MutationResp.SuccessIndex" />.
+    /// </summary>
+    public WriteCondition? WriteCondition { get; set; }
+
+    /// <summary>
     /// The timestamp of the collection schema used to encode the data, sent as <c>schema_timestamp</c>.
     /// When non-zero, the server can detect a stale schema and return <c>SchemaMismatch</c>, letting the
     /// client refresh its cache and retry. Mirrors the Java SDK's <c>setSchemaTimestamp</c>.
@@ -77,6 +85,7 @@ public sealed class UpsertReq
 
     internal Grpc.UpsertRequest ToGrpcUpsertRequest()
     {
+        ValidateFieldOps();
         Verify.NotNullOrWhiteSpace(CollectionName);
         Verify.NotNullOrEmpty(ColumnsData);
         foreach (FieldData field in ColumnsData)
@@ -106,19 +115,17 @@ public sealed class UpsertReq
 
         foreach (FieldPartialUpdateOp fieldOp in FieldOps)
         {
-            // Guard null elements like the ColumnsData path, so a malformed FieldOps entry fails with a clear
-            // error instead of a raw NullReferenceException.
-            if (fieldOp is null)
-            {
-                throw new ArgumentException("FieldOps must not contain null entries.", nameof(FieldOps));
-            }
-
             request.FieldOps.Add(fieldOp.ToGrpc());
         }
 
-        if (PartialUpdate || FieldOps.Any(op => op.OpType != FieldPartialUpdateOpType.Replace))
+        if (PartialUpdate || FieldOps.Any(op => op.OpType != FieldPartialUpdateOpType.Replace) || WriteCondition is not null)
         {
             request.PartialUpdate = true;
+        }
+
+        if (WriteCondition is not null)
+        {
+            request.WriteCondition = WriteCondition.ToGrpc();
         }
 
         // Dynamic fields are aggregated into a single JSON metadata field (mirroring V1).
@@ -193,5 +200,22 @@ public sealed class UpsertReq
         }
 
         return request;
+    }
+
+    /// <summary>
+    /// Guards against malformed <see cref="FieldOps" /> entries so a null element fails with a clear
+    /// <see cref="ArgumentException" /> instead of a raw <see cref="NullReferenceException" />. Called both
+    /// from <see cref="ToGrpcUpsertRequest" /> and from the facade's pre-validation path (which dereferences
+    /// <see cref="FieldOps" /> before wire conversion).
+    /// </summary>
+    internal void ValidateFieldOps()
+    {
+        foreach (FieldPartialUpdateOp fieldOp in FieldOps)
+        {
+            if (fieldOp is null)
+            {
+                throw new ArgumentException("FieldOps must not contain null entries.", nameof(FieldOps));
+            }
+        }
     }
 }

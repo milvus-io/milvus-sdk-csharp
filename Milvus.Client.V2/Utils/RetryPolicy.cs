@@ -31,7 +31,8 @@ internal static class RetryPolicy
     /// Whether the given failure should be retried:
     /// <list type="bullet">
     /// <item><see cref="RpcException" /> (transport): retry unless the gRPC code is blacklisted
-    /// (PyMilvus/Java semantics — e.g. <c>Unavailable</c> is retried).</item>
+    /// (PyMilvus/Java semantics — e.g. <c>Unavailable</c> is retried) or transport retry is disabled by
+    /// <see cref="RetryConfig.RetryOnTransportError" />.</item>
     /// <item><see cref="MilvusException" /> (server): retry only on <c>RateLimit</c> when
     /// <see cref="RetryConfig.RetryOnRateLimit" /> is set.</item>
     /// </list>
@@ -40,7 +41,7 @@ internal static class RetryPolicy
         => exception switch
         {
             RpcException { StatusCode: var code } rpc
-                when Array.IndexOf(NonRetryableRpcCodes, code) < 0 => true,
+                when config.RetryOnTransportError && Array.IndexOf(NonRetryableRpcCodes, code) < 0 => true,
             MilvusException { ErrorCode: MilvusErrorCode.RateLimit } => config.RetryOnRateLimit,
             MilvusException { ErrorCode: MilvusErrorCode.LegacyRateLimit } => config.RetryOnRateLimit,
             _ => false

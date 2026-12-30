@@ -55,5 +55,11 @@ public enum MilvusErrorCode
     /// The request was canceled by an operator via <c>CancelRequests</c> (or the server canceled it); returned to
     /// the client of the canceled Search/HybridSearch/Query request, carrying the operator's reason.
     /// </summary>
-    RequestCanceled = 3002
+    RequestCanceled = 3002,
+
+    /// <summary>
+    /// The conditional upsert (write_condition) was executed server-side; the write outcome is terminal after
+    /// submission and must not be replayed by the client.
+    /// </summary>
+    ConditionalUpsertExecution = 112
 }
