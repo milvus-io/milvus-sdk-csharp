@@ -9,14 +9,18 @@ using Milvus.Client.V2.Types;
 namespace Milvus.Examples;
 
 /// <summary>
-/// Demonstrates upsert (insert-or-update). Mirrors java UpsertExample.
+/// Demonstrates upsert (insert-or-update), partial update, and conditional upsert via a
+/// <see cref="WriteCondition" />. Mirrors java UpsertExample.
 /// </summary>
 /// <remarks>
 /// <para><b>Purpose:</b> show how <c>UpsertAsync</c> both updates an existing primary key and inserts
-/// a new one in a single call.</para>
+/// a new one in a single call, how <c>PartialUpdate</c> changes only the supplied fields, and how a
+/// <c>WriteCondition</c> gates the write on a stored version column so only rows that pass the comparison
+/// are written.</para>
 /// <para><b>APIs used:</b> <c>CreateCollectionAsync</c>, <c>CreateIndexAsync</c>,
 /// <c>InsertAsync</c>, <c>UpsertAsync</c>, <c>QueryAsync</c>, <c>DropCollectionAsync</c>.</para>
-/// <para><b>Expected output:</b> "Upsert count: 2", "Rows returned: 3", then "Done.".</para>
+/// <para><b>Expected output:</b> "Upsert count: 2", "Rows returned: 3", the partial-update row, the
+/// conditional-upsert written-row indexes (only the row whose version passed), then "Done.".</para>
 /// </remarks>
 public static class UpsertExample
 {
@@ -39,6 +43,9 @@ public static class UpsertExample
                 {
                     new FieldSchema("id", DataType.Int64, isPrimaryKey: true),
                     FieldSchema.CreateVarchar("name", maxLength: 64),
+                    // The version column used by the conditional upsert below; nullable so the earlier
+                    // plain inserts/upserts may omit it.
+                    new FieldSchema("version", DataType.Int64) { Nullable = true },
                     FieldSchema.CreateFloatVector("vector", dimension: 2)
                 }
             }
@@ -143,6 +150,53 @@ public static class UpsertExample
         });
         Console.WriteLine($"Partial update applied; row 1 present: {partial.FieldsData.FirstOrDefault()?.RowCount ?? 0}");
         ExampleHelpers.PrintQueryRows(partial);
+
+        Console.WriteLine("Upserting (conditional upsert)...");
+        #region Snippet:MilvusUpsert_ConditionalUpdate
+        // A write_condition gates each write on the stored value of a version column and implies a partial
+        // update (only the supplied fields change). First stamp versions on the surviving rows (1 and 3)...
+        await client.UpsertAsync(new UpsertReq
+        {
+            CollectionName = collectionName,
+            RowsData =
+            [
+                new Dictionary<string, object?> { ["id"] = 1L, ["version"] = 1L },
+                new Dictionary<string, object?> { ["id"] = 3L, ["version"] = 2L }
+            ],
+            PartialUpdate = true
+        });
+
+        // ...then upsert with write_condition GT and on_missing=skip:
+        //   id 1 -> version 10 > stored 1, written; id 3 -> version 1 < stored 2, skipped;
+        //   id 4 -> missing row, skipped by on_missing=skip.
+        MutationResp conditional = await client.UpsertAsync(new UpsertReq
+        {
+            CollectionName = collectionName,
+            ColumnsData =
+            [
+                FieldData.Create("id", new long[] { 1, 3, 4 }),
+                FieldData.Create("version", new long[] { 10, 1, 1 }),
+                FieldData.CreateVarChar("name", new[] { "a-cond", "b-cond", "d" })
+            ],
+            WriteCondition = new WriteCondition
+            {
+                Field = "version",
+                Op = WriteConditionOp.Gt,
+                OnMissing = WriteConditionMissingRowPolicy.SkipIfMissing
+            }
+        });
+        #endregion
+        Console.WriteLine($"Conditional upsert written rows (succ_index): {string.Join(",", conditional.SuccessIndex ?? Array.Empty<long>())}");
+
+        Console.WriteLine("Querying...");
+        QueryResp conditionalRows = await client.QueryAsync(new QueryReq
+        {
+            CollectionName = collectionName,
+            Expression = "id in [1, 3, 4]",
+            Parameters = new QueryParameters { OutputFields = { "id", "version", "name" } }
+        });
+        Console.WriteLine($"Conditional upsert rows returned: {conditionalRows.FieldsData.FirstOrDefault()?.RowCount ?? 0}");
+        ExampleHelpers.PrintQueryRows(conditionalRows);
 
         Console.WriteLine("Deleting...");
         await client.DropCollectionAsync(new DropCollectionReq { CollectionName = collectionName });

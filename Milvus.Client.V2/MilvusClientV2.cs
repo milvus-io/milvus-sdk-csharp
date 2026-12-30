@@ -1032,7 +1032,9 @@ public sealed partial class MilvusClientV2 : IDisposable
         TRequest request,
         Func<TResponse, Grpc.Status> getStatus,
         CancellationToken cancellationToken,
-        [CallerMemberName] string callerName = "")
+        [CallerMemberName] string callerName = "",
+        RetryConfig? retryConfig = null,
+        Func<Exception, bool>? extraRetryable = null)
         where TRequest : class
     {
         // RBAC credential requests carry password material that must not be written to the debug log. The RBAC
@@ -1097,9 +1099,9 @@ public sealed partial class MilvusClientV2 : IDisposable
 
                         return innerResponse;
                     },
-                    _retryConfig,
+                    retryConfig ?? _retryConfig,
                     cancellationToken,
-                    IsGlobalClusterRoutingErrorRetryable,
+                    extraRetryable ?? IsGlobalClusterRoutingErrorRetryable,
                     OnGlobalClusterAttemptFailed).ConfigureAwait(false);
 
                 if (activity is not null)

@@ -428,8 +428,26 @@ internal sealed class MockMilvusService : MilvusService.MilvusServiceBase
         ValidateMutationAgainstSchema(request.FieldsData, (int)request.NumRows, request.CollectionName);
         var result = new MutationResult { Status = MutationStatus(), Timestamp = NextMutationTimestamp };
         result.UpsertCnt = request.NumRows;
+        if (request.WriteCondition is not null)
+        {
+            // A conditional upsert reports which original rows were actually written. Defaults to every row;
+            // MutationSuccIndex lets a test simulate a partial write (skipped rows omitted).
+            IReadOnlyList<uint> succIndex = MutationSuccIndex ?? Enumerable.Range(0, (int)request.NumRows).Select(i => (uint)i).ToList();
+            result.SuccIndex.AddRange(succIndex);
+            // Per the conditional-upsert wire contract, upsert_count == len(succ_index) when the condition
+            // skips rows, so the fixture reports the same shape a real server produces.
+            result.UpsertCnt = succIndex.Count;
+        }
+
         return Task.FromResult(result);
     }
+
+    /// <summary>
+    /// When set, <c>Upsert</c> reports these zero-based row indexes in <c>succ_index</c> for a request carrying a
+    /// write_condition — used to exercise the conditional-upsert success-index mapping (only written rows appear).
+    /// When unset, every row is reported as written.
+    /// </summary>
+    public IReadOnlyList<uint>? MutationSuccIndex { get; set; }
 
     // Light schema-based validation of the mutation's field data when a DescribeSchema is configured: catches
     // wire-encoding regressions (wrong vector dimension, dropped/unknown field) that a permissive mock would
