@@ -52,7 +52,8 @@ internal static class Program
             [nameof(SnapshotExample)] = SnapshotExample.Run,
             [nameof(HighlighterExample)] = HighlighterExample.Run,
             [nameof(TLSExample)] = TLSExample.Run,
-            [nameof(RunningRequestsExample)] = RunningRequestsExample.Run
+            [nameof(RunningRequestsExample)] = RunningRequestsExample.Run,
+            [nameof(ExecuteDqlExample)] = ExecuteDqlExample.Run
         };
 
         if (!examples.TryGetValue(example, out Func<string, Task>? runner))

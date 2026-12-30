@@ -66,6 +66,43 @@ public sealed class MilvusException : Exception
         GrpcStatusCode = grpcStatusCode;
     }
 
+    /// <summary>
+    /// Maps a server-returned gRPC <c>Status</c> to a <see cref="MilvusException" />, applying the pre-2.4 legacy
+    /// <c>error_code</c> fallback exactly like the centralized <c>MilvusClientV2.InvokeAsync</c> path, so
+    /// per-item statuses (e.g. ExecuteDQL items) cannot drift out of sync with it. A <c>null</c> status maps to an
+    /// <see cref="MilvusErrorCode.UnexpectedError" />.
+    /// </summary>
+    internal static MilvusException FromStatus(Grpc.Status? status)
+    {
+        if (status is null)
+        {
+            return new MilvusException(MilvusErrorCode.UnexpectedError, "The server returned a null status.");
+        }
+
+        return new MilvusException(ResolveErrorCode(status), status.Reason);
+    }
+
+    /// <summary>
+    /// Whether a server-returned gRPC <c>Status</c> reports success, applying the pre-2.4 legacy
+    /// <c>error_code</c> fallback like <see cref="FromStatus(Grpc.Status?)" />.
+    /// </summary>
+    internal static bool IsSuccessful(Grpc.Status status)
+        => ResolveErrorCode(status) == MilvusErrorCode.Success;
+
+    // Pre-2.4 servers populate only the legacy error_code field (code stays 0); fall back to it so a non-success
+    // response is not silently swallowed as Success. Mirrors MilvusClientV2.InvokeAsync.
+    private static MilvusErrorCode ResolveErrorCode(Grpc.Status status)
+    {
+        var code = (MilvusErrorCode)status.Code;
+#pragma warning disable CS0612 // ErrorCode is [deprecated] but required for pre-2.4 server compatibility.
+        if (code == MilvusErrorCode.Success && status.ErrorCode != Grpc.ErrorCode.Success)
+        {
+            code = (MilvusErrorCode)(int)status.ErrorCode;
+        }
+#pragma warning restore CS0612
+        return code;
+    }
+
 #if NET462
 #pragma warning disable SYSLIB0051 // Formatter-based serialization is obsolete on .NET 8+, but required for the net462 target.
     private MilvusException(SerializationInfo info, StreamingContext context)

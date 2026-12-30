@@ -125,6 +125,20 @@ public sealed class MilvusClientV2Session
     }
 
     /// <summary>
+    /// Executes an ordered batch of independent search requests on the bound cluster. See
+    /// <see cref="MilvusClientV2.ExecuteDqlAsync" />.
+    /// </summary>
+    /// <param name="request">The batch request.</param>
+    /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+    public async Task<ExecuteDqlResp> ExecuteDqlAsync(
+        ExecuteDqlReq request,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureOpen();
+        return await _parent.ExecuteDqlCoreAsync(request, ClusterId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Creates a query iterator on the bound cluster. See <see cref="MilvusClientV2.QueryIteratorAsync" />.
     /// </summary>
     /// <param name="request">The query iterator request.</param>

@@ -624,6 +624,32 @@ internal sealed class MockMilvusService : MilvusService.MilvusServiceBase
         return Task.FromResult(results);
     }
 
+    /// <summary>
+    /// When set, the mock <c>ExecuteDQL</c> returns this status for the item at the given (0-based) index,
+    /// instead of the default successful status — used to exercise per-item error mapping. When <c>null</c>,
+    /// every item succeeds.
+    /// </summary>
+    public Func<int, Milvus.Client.Grpc.Status?>? ExecuteDqlItemStatus { get; set; }
+
+    public override Task<ExecuteDQLResponse> ExecuteDQL(ExecuteDQLRequest request, ServerCallContext context)
+    {
+        Record(nameof(ExecuteDQL), request);
+        var response = new ExecuteDQLResponse { Status = NextStatus() };
+        for (int i = 0; i < request.Requests.Count; i++)
+        {
+            Milvus.Client.Grpc.SearchRequest search = request.Requests[i].Search;
+            int topK = int.Parse(search.SearchParams.Single(p => p.Key == "topk").Value, System.Globalization.CultureInfo.InvariantCulture);
+            var result = new DQLResult
+            {
+                Status = ExecuteDqlItemStatus?.Invoke(i) ?? OkStatus
+            };
+            result.Search = BuildSearchResults(search.CollectionName, topK);
+            response.Results.Add(result);
+        }
+
+        return Task.FromResult(response);
+    }
+
     public override Task<SearchResults> HybridSearch(HybridSearchRequest request, ServerCallContext context)
     {
         Record(nameof(HybridSearch), request);
