@@ -122,7 +122,10 @@ dotnet test Milvus.Client.V2.Tests                                  # all three 
 ## CI and coverage
 
 - `.github/workflows/Build.yml` splits V1 and V2 into separate jobs:
-  - `build-v1`: V1 tests against a matrix of Milvus images (`MILVUS_IMAGE`).
+  - `build-v1`: single "Build and test V1" job that runs the V1 tests against all four Milvus images
+    (`MILVUS_IMAGE`) in parallel (four background `dotnet test` processes, one per image) in one step. A
+    single job keeps the PR page to one V1 check; a matrix or reusable workflow would surface every Milvus
+    leg as its own check run.
   - `build-v2`: runs Unit, then Integration, then System as three steps.
 - Coverage is collected with coverlet (`--collect "XPlat Code Coverage"`) using `coverage.runsettings`, which
   restricts measurement to `Milvus.Client.dll` / `Milvus.Client.V2.dll` and excludes generated code.
