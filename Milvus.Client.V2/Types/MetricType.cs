@@ -41,7 +41,7 @@ public enum MetricType
     Jaccard = 5,
 
     /// <summary>
-    /// Modified Jaccard distance (smaller is more similar). For binary vectors.
+    /// MinHash Jaccard similarity (larger is more similar). For binary vectors.
     /// </summary>
     MhJaccard = 6,
 
@@ -71,17 +71,17 @@ public enum MetricType
     MaxSimCosine = 9,
 
     /// <summary>
-    /// Max-sim inner product.
+    /// Max-sim inner product (larger is more similar).
     /// </summary>
     MaxSimIp = 10,
 
     /// <summary>
-    /// Max-sim squared Euclidean distance.
+    /// Max-sim squared Euclidean distance (smaller is more similar).
     /// </summary>
     MaxSimL2 = 11,
 
     /// <summary>
-    /// Max-sim Jaccard similarity (larger is more similar).
+    /// Max-sim Jaccard distance (smaller is more similar).
     /// </summary>
     /// <remarks>
     /// Applies to binary vectors inside a struct field.
@@ -89,7 +89,7 @@ public enum MetricType
     MaxSimJaccard = 12,
 
     /// <summary>
-    /// Max-sim Hamming similarity (smaller is more similar).
+    /// Max-sim Hamming distance (smaller is more similar).
     /// </summary>
     /// <remarks>
     /// Applies to binary vectors inside a struct field.
