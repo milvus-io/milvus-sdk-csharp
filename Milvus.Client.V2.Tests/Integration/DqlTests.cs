@@ -473,6 +473,76 @@ public class DqlTests
         });
     }
 
+    [Theory]
+    [InlineData(MetricType.L2, "1.0", "0.5")]
+    [InlineData(MetricType.Hamming, "1.0", "0.5")]
+    [InlineData(MetricType.Jaccard, "1.0", "0.5")]
+    [InlineData(MetricType.MaxSimL2, "1.0", "0.5")]
+    [InlineData(MetricType.Ip, "0.5", "1.0")]
+    [InlineData(MetricType.Cosine, "0.5", "1.0")]
+    [InlineData(MetricType.Bm25, "0.5", "1.0")]
+    [InlineData(MetricType.MhJaccard, "0.5", "1.0")]
+    [InlineData(MetricType.MaxSim, "0.5", "1.0")]
+    [InlineData(MetricType.MaxSimCosine, "0.5", "1.0")]
+    [InlineData(MetricType.MaxSimIp, "0.5", "1.0")]
+    public async Task SearchIterator_accepts_valid_radius_and_range_filter(
+        MetricType metricType, string radius, string rangeFilter)
+    {
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+        server.Service.SearchIteratorToken = "tok-1";
+
+        int pages = 0;
+        await foreach (SingleResult _ in CreateRangeIterator(client, metricType, radius, rangeFilter)
+            .WithCancellation(TestContext.Current.CancellationToken))
+        {
+            pages++;
+        }
+
+        Assert.Equal(1, pages);
+        var request = Assert.Single(server.Service.SearchRequests);
+        var searchParams = request.SearchParams.ToDictionary(p => p.Key, p => p.Value);
+        Assert.Equal(radius, searchParams["radius"]);
+        Assert.Equal(rangeFilter, searchParams["range_filter"]);
+    }
+
+    [Theory]
+    [InlineData(MetricType.L2, "0.5", "1.0")]
+    [InlineData(MetricType.L2, "1.0", "1.0")]
+    [InlineData(MetricType.Ip, "1.0", "0.5")]
+    [InlineData(MetricType.Ip, "1.0", "1.0")]
+    [InlineData(MetricType.Cosine, "1.0", "0.5")]
+    [InlineData(MetricType.Bm25, "1.0", "0.5")]
+    public async Task SearchIterator_rejects_invalid_radius_and_range_filter(
+        MetricType metricType, string radius, string rangeFilter)
+    {
+        using var server = new MockMilvusServer();
+        using MilvusClientV2 client = server.CreateClient();
+        server.Service.SearchIteratorToken = "tok-1";
+
+        await Assert.ThrowsAsync<ArgumentException>(async () =>
+        {
+            await foreach (SingleResult _ in CreateRangeIterator(client, metricType, radius, rangeFilter)
+                .WithCancellation(TestContext.Current.CancellationToken))
+            {
+            }
+        });
+        Assert.Empty(server.Service.SearchRequests);
+    }
+
+    private static SearchIterator CreateRangeIterator(
+        MilvusClientV2 client, MetricType metricType, string radius, string rangeFilter)
+        => client.SearchIteratorAsync(new SearchIteratorReq
+        {
+            CollectionName = "coll",
+            VectorFieldName = "embedding",
+            Vectors = new[] { new ReadOnlyMemory<float>(new[] { 1f, 2f }) },
+            MetricType = metricType,
+            Limit = 1,
+            BatchSize = 1,
+            Parameters = new SearchParameters { Radius = radius, RangeFilter = rangeFilter }
+        });
+
     [Fact]
     public async Task HybridSearch_forwards_top_level_and_leg_function_chains()
     {
