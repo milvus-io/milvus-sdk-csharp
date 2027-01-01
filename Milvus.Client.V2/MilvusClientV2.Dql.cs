@@ -684,21 +684,23 @@ public sealed partial class MilvusClientV2
         // MetricType::DEFAULT).
         MetricType metricType = request.MetricType;
 
-        // Radius/range-filter ordering, mirroring the C++ SearchIteratorImpl::CheckInput: for positive-related
-        // metrics (IP/Cosine, larger is closer) radius must exceed range_filter; for distance metrics it must
-        // be smaller.
+        // Radius is the outer bound of the range and range_filter the inner one: for positive-related metrics
+        // (larger is closer) radius must be less than range_filter, for distance metrics it must be greater.
+        // The server rejects a reversed range for a plain search, but for an iterator it just returns no rows.
         if (request.Parameters?.Radius is { } radius && request.Parameters.RangeFilter is { } rangeFilter)
         {
             double radiusValue = ParseRangeNumber(radius, nameof(SearchParameters.Radius));
             double rangeFilterValue = ParseRangeNumber(rangeFilter, nameof(SearchParameters.RangeFilter));
-            bool positiveRelated = metricType is MetricType.Ip or MetricType.Cosine;
-            bool invalid = positiveRelated ? radiusValue <= rangeFilterValue : radiusValue >= rangeFilterValue;
+            // Keep in sync with PositivelyRelated in the server (pkg/util/metric/similarity_corelation.go).
+            bool positiveRelated = metricType is MetricType.Ip or MetricType.Cosine or MetricType.Bm25
+                or MetricType.MhJaccard or MetricType.MaxSim or MetricType.MaxSimCosine or MetricType.MaxSimIp;
+            bool invalid = positiveRelated ? radiusValue >= rangeFilterValue : radiusValue <= rangeFilterValue;
             if (invalid)
             {
                 throw new ArgumentException(
                     positiveRelated
-                        ? $"Radius ({radius}) must be greater than range_filter ({rangeFilter}) for metric {metricType}."
-                        : $"Radius ({radius}) must be less than range_filter ({rangeFilter}) for metric {metricType}.",
+                        ? $"Radius ({radius}) must be less than range_filter ({rangeFilter}) for metric {metricType}."
+                        : $"Radius ({radius}) must be greater than range_filter ({rangeFilter}) for metric {metricType}.",
                     nameof(request));
             }
         }
