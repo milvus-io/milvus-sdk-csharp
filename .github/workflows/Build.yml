@@ -10,12 +10,8 @@ on:
 
 jobs:
   build-v1:
-    name: Build and test V1 with Milvus ${{ matrix.milvus_version }}
+    name: Build and test V1
     runs-on: ubuntu-latest
-
-    strategy:
-      matrix:
-        milvus_version: [v2.3.22, v2.4.23, v2.5.20, v2.6.20]
 
     steps:
       - name: Checkout
@@ -36,10 +32,30 @@ jobs:
       - name: Build
         run: dotnet build Milvus.Client.Tests/Milvus.Client.Tests.csproj
 
+      # Run all four Milvus image legs inside a single job so the PR page shows one "Build and test V1" check
+      # (a matrix or reusable workflow would surface every leg as its own check run). The legs run in parallel
+      # as separate dotnet test processes, each with its own container, so the job wall time stays near that of
+      # a single leg. A failing leg does not stop the others, but any failure fails the job.
       - name: Test
-        run: dotnet test Milvus.Client.Tests/Milvus.Client.Tests.csproj --no-build --logger "GitHubActions;report-warnings=false"
-        env:
-          MILVUS_IMAGE: milvusdb/milvus:${{ matrix.milvus_version }}
+        run: |
+          set +e
+          pids=()
+          versions=(v2.3.22 v2.4.23 v2.5.20 v2.6.20)
+          for version in "${versions[@]}"; do
+            (
+              echo "=== Testing against Milvus ${version} ==="
+              MILVUS_IMAGE="milvusdb/milvus:${version}" dotnet test Milvus.Client.Tests/Milvus.Client.Tests.csproj --no-build --logger "GitHubActions;report-warnings=false"
+              rc=$?
+              echo "=== Milvus ${version} exit code: ${rc} ==="
+              exit ${rc}
+            ) &
+            pids+=("$!")
+          done
+          failed=0
+          for pid in "${pids[@]}"; do
+            wait "${pid}" || failed=1
+          done
+          exit ${failed}
 
   build-v2:
     name: Build and test V2
